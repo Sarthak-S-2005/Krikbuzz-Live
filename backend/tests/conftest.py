@@ -9,7 +9,7 @@ from alembic.config import Config
 from dotenv import dotenv_values
 from fastapi import Depends
 from fastapi.testclient import TestClient
-from sqlalchemy import text
+from sqlalchemy import delete, text
 from sqlalchemy.engine import make_url
 
 from app.api.dependencies import require_admin
@@ -80,9 +80,14 @@ def db_client(db_settings):
 
 
 @pytest.fixture
-def signup_data():
-    return {
+def signup_data(request):
+    data = {
         "email": f"Fan-{token_urlsafe(10)}@EXAMPLE.COM",
         "name": "  Cricket Fan  ",
         "password": token_urlsafe(18),
     }
+    yield data
+    test_client = request.node.funcargs.get("db_client")
+    if test_client is not None:
+        with test_client.app.state.session_factory.begin() as session:
+            session.execute(delete(User).where(User.email == data["email"].lower()))

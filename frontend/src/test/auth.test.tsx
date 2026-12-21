@@ -100,7 +100,7 @@ test('redirects an unauthenticated visitor to login', async () => {
 test('restores a stored session with a Bearer token and logs out', async () => {
   const user = userEvent.setup()
   sessionStorage.setItem(SESSION_KEY, 'stored-token')
-  const fetcher = mockFetch().mockResolvedValue(Response.json(fan))
+  const fetcher = mockFetch().mockImplementation(async path => Response.json(String(path).startsWith('/api/matches') ? [] : fan))
   startAt('/account')
   expect(screen.getByRole('status')).toHaveTextContent('Restoring your session')
   expect(await screen.findByRole('heading', { name: 'My account' })).toBeInTheDocument()

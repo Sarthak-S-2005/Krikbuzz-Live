@@ -4,6 +4,8 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import OperationalError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.services.scoring import CricketError
+
 
 class ApiError(HTTPException):
     def __init__(self, status: int, code: str, message: str, *, headers: dict[str, str] | None = None):
@@ -12,6 +14,10 @@ class ApiError(HTTPException):
 
 
 def register_error_handlers(app: FastAPI) -> None:
+    @app.exception_handler(CricketError)
+    async def cricket_error(_: Request, exc: CricketError) -> JSONResponse:
+        return JSONResponse({"error": {"code": exc.code, "message": str(exc)}}, exc.status)
+
     @app.exception_handler(StarletteHTTPException)
     async def http_error(_: Request, exc: StarletteHTTPException) -> JSONResponse:
         code = exc.code if isinstance(exc, ApiError) else "http_error"

@@ -40,6 +40,7 @@ export function AppLayout() {
             <NavLink className="nav-match" to="/" end>Match centre</NavLink>
             {session.status === 'authenticated' && (
               <>
+                {session.user.role === 'admin' && <NavLink className="button button-quiet" to="/admin">Manage matches</NavLink>}
                 <NavLink className="button button-quiet" to="/account">My account</NavLink>
                 <button type="button" className="button button-outline" onClick={logout}>
                   <LogOut size={16} aria-hidden="true" /> Log out
