@@ -65,6 +65,7 @@ function startAt(path: string) {
 
 function fetchMock(handler: (url: string, init?: RequestInit) => Response | Promise<Response>) {
   const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+    if (String(url).endsWith('/insights')) return Response.json({ commentary: [], summaries: [], mode: 'local' })
     if (String(url).endsWith('/chat')) return Response.json({ messages: [], cursor: '0', has_more: false })
     return handler(String(url), init)
   })

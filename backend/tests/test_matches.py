@@ -437,7 +437,10 @@ def test_migration_downgrade_upgrade_in_rolled_back_transaction(db_client):
         engagement_tables = {"predictions", "chat_messages", "chat_moderation"}
         config = Config(Path(__file__).resolve().parents[1] / "alembic.ini")
         config.attributes["connection"] = connection
-        assert connection.scalar(text("select version_num from alembic_version")) == "0003"
+        assert connection.scalar(text("select version_num from alembic_version")) == "0004"
+        assert "ai_work" in inspect(connection).get_table_names()
+        command.downgrade(config, "0003")
+        assert "ai_work" not in inspect(connection).get_table_names()
         assert engagement_tables <= set(inspect(connection).get_table_names())
         command.downgrade(config, "0002")
         assert set(inspect(connection).get_table_names()) == cricket_tables | {"users", "alembic_version"}
@@ -446,7 +449,7 @@ def test_migration_downgrade_upgrade_in_rolled_back_transaction(db_client):
         assert set(inspect(connection).get_table_names()) == {"users", "alembic_version"}
         assert connection.scalar(select(func.count()).select_from(User)) == users
         command.upgrade(config, "head")
-        assert cricket_tables | engagement_tables <= set(inspect(connection).get_table_names())
+        assert cricket_tables | engagement_tables | {"ai_work"} <= set(inspect(connection).get_table_names())
         assert connection.scalar(select(func.count()).select_from(User)) == users
         command.check(config)
         connection.rollback()

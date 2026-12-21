@@ -3,6 +3,9 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { extraLabels, MatchFlags, matchTime, notation, playerName, resultText, TeamCode, teamFor } from '../components/Cricket'
 import { useLiveMatch } from '../hooks/useLiveMatch'
+import { MatchIntelligence } from '../components/MatchIntelligence'
+import { useInsights } from '../hooks/useInsights'
+import { sourceLabel, type Commentary } from '../services/intelligence'
 import { MatchChat } from '../components/MatchChat'
 import { PredictionPanel } from '../components/PredictionPanel'
 import { cricketApi, errorMessage } from '../services/cricket'
@@ -102,7 +105,9 @@ function deliveryText(match: Match, event: MatchEvent) {
   return parts.join(' · ') || 'Dot ball'
 }
 
-function Timeline({ match, events }: { match: Match; events: MatchEvent[] }) {
+function Timeline({ match, events, commentary }: {
+  match: Match; events: MatchEvent[]; commentary: Record<number, Commentary>
+}) {
   return <ol className="event-list" aria-label="Ball-by-ball timeline">
     {[...events].reverse().map(event => <li key={event.sequence} data-sequence={event.sequence}>
       {event.kind === 'state' ? <>
@@ -112,8 +117,12 @@ function Timeline({ match, events }: { match: Match; events: MatchEvent[] }) {
         <span className="event-position">{event.over_number! - 1}.{event.ball_number}{!event.legal && ' · extra'}</span>
         <span className={`ball-token${event.dismissal ? ' ball-wicket' : ''}`}>{notation(event)}</span>
         <div><strong>{playerName(match, event.bowler_id)} to {playerName(match, event.striker_id)}</strong>
-          <p>{deliveryText(match, event)}{event.data.free_hit && ' · Free hit'}</p></div>
+          <p>{deliveryText(match, event)}{event.data.free_hit && ' · Free hit'}</p>
+        </div>
         <span className="event-total">{event.data.runs}/{event.data.wickets}</span>
+        {commentary[event.sequence]?.text && <p className="ai-commentary">
+          <span>{sourceLabel[commentary[event.sequence].source]}</span>{commentary[event.sequence].text}
+        </p>}
       </>}
     </li>)}
   </ol>
@@ -121,6 +130,7 @@ function Timeline({ match, events }: { match: Match; events: MatchEvent[] }) {
 
 function MatchDetailContent({ id }: { id: string }) {
   const { match, events, connection, error, retry, addHistory } = useLiveMatch(id)
+  const analysis = useInsights(id, Boolean(match))
   const history = useRef<AbortController | null>(null)
   const [historyError, setHistoryError] = useState('')
   const [loadingHistory, setLoadingHistory] = useState(false)
@@ -133,7 +143,10 @@ function MatchDetailContent({ id }: { id: string }) {
     setHistoryError('')
     try {
       const page = await cricketApi.earlier(id, events[0].sequence, controller.signal)
-      if (!controller.signal.aborted) addHistory(page.events)
+      if (!controller.signal.aborted) {
+        void analysis.earlier(events[0].sequence)
+        addHistory(page.events)
+      }
     } catch (error) {
       if (!controller.signal.aborted) setHistoryError(errorMessage(error))
     } finally {
@@ -167,8 +180,12 @@ function MatchDetailContent({ id }: { id: string }) {
               {recent.map(event => <span key={event.sequence} className={`ball-token${event.dismissal ? ' ball-wicket' : ''}`}
                 title={deliveryText(match, event)}>{notation(event)}</span>)}
             </div>}
-            {events.length ? <Timeline match={match} events={events} /> :
+            {events.length ? <Timeline match={match} events={events} commentary={analysis.commentary} /> :
               <p className="match-meta">{match.status === 'scheduled' ? 'Coverage begins when the match starts.' : 'No deliveries yet.'}</p>}
+            {analysis.issue && <div className="ai-stream-feedback">
+              <p className="match-meta">{analysis.issue}</p>
+              <button className="button button-outline" onClick={analysis.retry}>Retry analysis</button>
+            </div>}
             {historyError && <p role="alert" className="field-error">{historyError}</p>}
             {events.length > 0 && events[0].sequence > 1 && <button className="button button-outline history-button"
               onClick={earlier} disabled={loadingHistory}>{loadingHistory ? 'Loading…' : 'Load earlier events'}</button>}
@@ -177,6 +194,7 @@ function MatchDetailContent({ id }: { id: string }) {
         <div>
           {[...match.innings].reverse().map(item => <Scorecard match={match} innings={item} key={item.number} />)}
           <PredictionPanel match={match} />
+          <MatchIntelligence match={match} snapshot={analysis.snapshot} />
           <MatchChat match={id} />
         </div>
       </div>

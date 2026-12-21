@@ -64,7 +64,7 @@ venv\Scripts\python.exe -c "from getpass import getpass, GetPassWarning; from pa
 | `JWT_TTL_MINUTES` | Access token lifetime, 60 minutes by default. |
 | `CORS_ORIGINS` | JSON array of permitted HTTP(S) origins. Use `[]` for a same-origin setup. |
 
-Apply the app database migration and confirm that its revision is current. Revision `0002` adds the cricket tables after `0001`. Revision `0003` adds the fan engagement tables. Both upgrades preserve existing data. The first command checks the configured test database and role. Validate the isolated downgrade and re-upgrade before applying the forward migration to the application database.
+Apply the app database migration and confirm that its revision is current. Revision `0002` adds the cricket tables after `0001`. Revision `0003` adds fan engagement and `0004` adds cricket intelligence. The upgrades preserve existing data. The first command checks the configured test database and role. Validate the isolated downgrade and re-upgrade before applying the forward migration to the application database.
 
 ```cmd
 venv\Scripts\python.exe -c "from dotenv import dotenv_values; from psycopg import connect; url=dotenv_values('.env')['TEST_DATABASE_URL'].replace('postgresql+psycopg://','postgresql://',1); db=connect(url,connect_timeout=5); assert db.execute('SELECT current_database(), current_user').fetchone()==('krikbuzz_live_test','krikbuzz_app'); db.close(); print('krikbuzz_live_test connection OK')"
@@ -259,3 +259,67 @@ For local latency measurements, record a monotonic timestamp immediately before 
 ### Current limitations
 
 Chat and scoring follow the documented single-worker setup. Each process can catch up from PostgreSQL, while immediate wake-ups and simulator ownership are in-process. Chat history and moderator audit records have no automatic retention policy. Rate limiting is per fan and match. Public connections and request volume have no application-level global quota. Production sizing and multi-worker capacity require separate load validation. Guest viewing is public, and moderation can hide messages from future reads while an already delivered copy remains with its recipient. The moderation UI selects fans from their message history. The cricket engine's existing result and correction limits continue to apply.
+
+## Batch 4 cricket intelligence
+
+**Ask the Match**, ball-by-ball commentary and innings and match summaries use the committed scorecard and delivery history. Simulated matches retain the existing **Simulated** label and assistant replies identify the simulated fixture. The cricket engine still owns the score, match result and prediction settlement.
+
+### Providers and configuration
+
+Start with the existing API and Vite commands. With the default `AI_PROVIDERS=local`, all four intelligence features work on local rules and templates. To enable a provider, set both its backend key and a model identifier supported by that provider. Use a comma-separated order such as `AI_PROVIDERS=gemini,groq` to enable failover. The provider list is tried in order, with a local fallback at the end. An explicit `local` ends the list. External moderation requires separate opt-in.
+
+| Setting | Default and purpose |
+| --- | --- |
+| `AI_PROVIDERS` | `local`. Eligible remote choices are `gemini` and `groq`. |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | Blank. Gemini API key and selected Generate Content model. |
+| `GROQ_API_KEY`, `GROQ_MODEL` | Blank. Groq API key and selected Chat Completions model. |
+| `AI_EXTERNAL_MODERATION` | `false`. Opt in to classification of minimized match chat text. |
+| `AI_TIMEOUT_SECONDS` | 2.5 seconds per attempt, within a nine-second provider operation deadline. |
+| `AI_REQUESTS_PER_MINUTE` | 12 outbound attempts per provider and process. Retries count against this limit. |
+| `AI_CONCURRENCY` | 2 simultaneous provider operations per process, shared by the worker and assistant. |
+
+The backend HTTP client uses the fixed Gemini and Groq endpoints with authentication in headers. Model identifiers are validated for URL-safe syntax. No default remote models are selected. A malformed optional configuration leaves the rest of Krikbuzz Live running in local mode. Requests can retry a transient network failure or 5xx once, with backoff and a cooldown before further attempts. Rate limits respect a bounded numeric `Retry-After` when available. Provider saturation or failure can use the next configured endpoint or local analysis. Public status reports availability by provider without exposing keys or model identifiers. See the [Gemini Generate Content reference](https://aistudio.google.com/api-reference/generate-content) and [Groq Chat Completions reference](https://console.groq.com/docs/api-reference).
+
+### Durable commentary and summaries
+
+Revision `0004` adds `ai_work`, with separate, unique foreign-key references to a committed delivery or chat message in the same match. PostgreSQL triggers record work alongside the source insert. Scoring or chat rollback also rolls back its work record. A single background consumer claims a row with a short transaction, releases the claim lock, reads the necessary committed data in a repeatable-read transaction, then closes that transaction before doing provider work. The consumer persists one result per source only after checking its claim attempt. An expired lease is reclaimed after restart. Recovered or older jobs use local analysis, which avoids repeated paid calls. Historical deliveries are read locally on demand and do not enter the provider queue.
+
+A delivery uses the score recorded at its own sequence. The final delivery of each innings records its summary, and the final match delivery also records the match summary. These summaries include recorded totals, leaders and relevant recent events. The model can select among vetted wording and highlight options. Scores, results and event claims are built by the application. The existing timeline remains the authoritative ball history. A separate `/ws/insights/{id}` stream carries the latest 40 commentary entries and summary snapshot. Reconnection replaces that window by stable delivery sequence, and earlier history comes from bounded REST pages. The score and chat WebSockets keep their respective protocols.
+
+### Assistant and moderation
+
+Ask the Match requires an authenticated session and accepts a single question of 3–320 characters. It reads the selected match only. Straightforward topics such as the chase, previous over and player figures use deterministic answers. For an unfamiliar phrasing, a configured provider may select an approved topic. The server then formats the relevant match facts. Provider text is never displayed directly. There are no tools or state-changing actions. The server neither stores nor forwards a conversation history. Each account can submit six questions per minute and one at a time. The frontend displays up to five recent answers in the current view.
+
+Chat recommendations are advisory. Local checks look for defined patterns of abuse, harassment, hate, threats, spam or repeated disruption. Ordinary sporting criticism remains visible. Optional external classification receives only the bounded chat text with common contact details and links redacted. Messages matching credential patterns stay local. Provider responses must use the closed label schema. Local signals remain available through an outage. Recommendations are private to administrators, who can mark them reviewed or use the existing reasoned removal and mute controls. A recommendation cannot hide a message or sanction an account automatically.
+
+| Operation | Access |
+| --- | --- |
+| `GET /api/ai/status` | Public availability |
+| `GET /api/matches/{id}/insights?before={sequence}` | Public commentary and summaries |
+| `POST /api/matches/{id}/ask` with `{"question":"..."}` | Authenticated question |
+| `GET /api/admin/matches/{id}/chat/recommendations?before={id}` | Administrator review list |
+| `POST /api/admin/matches/{id}/chat/recommendations/{id}/review` | Administrator acknowledgement |
+| `/ws/insights/{id}` | Public read-only snapshot, subject to the origin allowlist |
+
+### Checks and migration
+
+Use the dedicated test database for synthetic data. The existing test setup verifies its identity before migration. The migration test downgrades and re-upgrades it inside a transaction that is rolled back. After isolated validation, apply only the forward migration to the existing application database.
+
+```cmd
+venv\Scripts\python.exe -m pytest -c backend\pytest.ini backend\tests -q
+venv\Scripts\python.exe -m pip check
+npm --prefix frontend test
+npm --prefix frontend run typecheck
+npm --prefix frontend run build
+venv\Scripts\python.exe -m alembic -c backend\alembic.ini upgrade head
+venv\Scripts\python.exe -m alembic -c backend\alembic.ini current --check-heads
+venv\Scripts\python.exe -m alembic -c backend\alembic.ini check
+```
+
+Provider tests use mocked HTTP replies. Verify each configured account and model with a small authorized smoke test before enabling its service for other users. The local fallback works without external network access.
+
+### Limitations
+
+The local assistant covers supported cricket topics and the latest 32 deliveries. Highlights describe recorded incidents. The application does not infer an unrecorded turning point or predict a live winner. External models choose from grounded responses and wording rather than generating unrestricted match reports. Local moderation patterns are advisory and can miss obfuscated content or other languages. Redaction is heuristic, so review provider data-handling terms before enabling external moderation.
+
+Ask limits, provider quotas and fast notification are per process in the documented single-worker deployment. The worker bounds active processing rather than dropping committed work, so the durable backlog can grow during a long outage or sustained write load. Its older jobs are handled locally. There is no automatic work or moderation retention policy. Measure production load before adding capacity, and coordinate provider quotas and scoring simulator ownership before scaling workers.

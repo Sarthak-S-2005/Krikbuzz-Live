@@ -5,6 +5,7 @@ import '@fontsource/barlow-condensed/latin-700.css'
 import './styles.css'
 import './cricket.css'
 import './engagement.css'
+import './intelligence.css'
 import { App } from './App'
 
 createRoot(document.getElementById('root')!).render(

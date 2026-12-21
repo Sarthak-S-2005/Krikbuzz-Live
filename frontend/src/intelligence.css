@@ -1,0 +1,10 @@
+.ai-commentary { grid-column: 2 / -1; padding: .4rem .55rem; border-left: 2px solid #40795d; background: var(--surface-raised); }
+.event-list .ai-commentary { color: #d7e7de; }
+.ai-commentary span { display: block; margin-bottom: .14rem; color: #9ee7bf; font-size: .72rem; font-weight: 650; }
+.ai-panel .engagement-heading { flex-wrap: wrap; align-items: baseline; }
+.ai-suggestions { display: flex; flex-wrap: wrap; gap: .35rem; }
+.ai-suggestions .button { min-height: 2.25rem; text-align: left; white-space: normal; }
+.ai-question { display: grid; gap: .6rem; min-width: 0; }
+.ai-answers:empty { display: none; }
+.ai-answers p { margin: .3rem 0; }
+.ai-stream-feedback { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; padding: .45rem 0; }

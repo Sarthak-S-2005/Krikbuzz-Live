@@ -48,6 +48,8 @@ function startAt(
     if (custom instanceof Response) return custom
     if (custom !== undefined) return Response.json(custom)
     if (url === '/api/auth/me') return Response.json({ id: 'fan', name: 'Test Fan', role, email: 'fan@example.com' })
+    if (url.endsWith('/insights')) return Response.json({ commentary: [], summaries: [], mode: 'local' })
+    if (url.endsWith('/recommendations')) return Response.json({ items: [], has_more: false })
     if (url.endsWith('/chat/me')) return Response.json({ muted_until: null })
     if (url.endsWith('/chat')) return Response.json({ messages: [], cursor: '0', has_more: false })
     if (url.endsWith('/prediction')) return Response.json({ open: true, deadline, prediction: null })

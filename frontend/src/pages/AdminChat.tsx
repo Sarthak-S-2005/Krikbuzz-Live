@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useParams } from 'react-router-dom'
+import { AIRecommendations } from '../components/AIRecommendations'
 import { useAuth } from '../hooks/auth-context'
 import { cricketApi, errorMessage } from '../services/cricket'
 import { dateTime, engagementApi, type AdminMessage, type ModerationAction } from '../services/engagement'
@@ -146,6 +147,11 @@ function ModerationRoom({ match, token }: { match: string; token: string }) {
       </fieldset>
       {operationError && <p className="form-error" role="alert">{operationError}</p>}
     </form>}
+    <AIRecommendations match={match} token={token} removedIds={messages.filter(message => message.removed).map(message => message.id)}
+      onRemoval={action => {
+        setMessages(current => current.map(message => message.id === action.message_id ? { ...message, removed: true } : message))
+        setActions(current => [action, ...current.filter(item => item.id !== action.id)])
+      }} />
     <div className="admin-grid">
       <section className="panel cricket-panel engagement-panel"><h2>Match messages</h2>
         {!loading && !error && !messages.length && <p className="match-meta">No messages to moderate.</p>}
