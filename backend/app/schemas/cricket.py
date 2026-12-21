@@ -7,6 +7,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstrai
 TEXT_PATTERN = r"^[^\x00-\x1f\x7f]+$"
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80, pattern=TEXT_PATTERN)]
 MatchFormat = Literal["T20", "ODI", "Custom"]
+MatchStatus = Literal["scheduled", "live", "completed"]
 Extra = Literal["wide", "no_ball", "bye", "leg_bye"]
 Dismissal = Literal["bowled", "caught", "lbw", "stumped", "hit_wicket", "run_out"]
 MAX_SEQUENCE = 9_007_199_254_740_991  # Largest integer represented exactly in the browser.
@@ -164,7 +165,7 @@ class MatchView(BaseModel):
     overs_limit: int
     scheduled_at: datetime
     simulated: bool
-    status: Literal["scheduled", "live", "completed"]
+    status: MatchStatus
     phase: Literal["scheduled", "playing", "innings_break", "completed"]
     innings: list[InningsView]
     current_innings: int
@@ -213,6 +214,27 @@ class EventsPage(BaseModel):
 class Snapshot(BaseModel):
     match: MatchView
     recent_events: list[EventView]
+
+
+class OverAnalytics(BaseModel):
+    over: int
+    total_runs: int
+    legal_balls: int
+    dots: int
+    fours: int
+    sixes: int
+
+
+class InningsAnalytics(BaseModel):
+    number: int
+    batting_team_id: UUID
+    completed: bool
+    overs: list[OverAnalytics]
+
+
+class MatchAnalytics(BaseModel):
+    sequence: Sequence
+    innings: list[InningsAnalytics]
 
 
 class SimulatorView(BaseModel):

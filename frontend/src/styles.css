@@ -55,7 +55,7 @@ button:not(:disabled) { cursor: pointer; }
 .button-quiet:hover, .button-quiet[aria-current="page"] { color: var(--color-accent); background: var(--surface-raised); }
 .button-outline { border-color: #3c5047; color: #e9f1ec; }
 .button-outline:hover { border-color: #83b19a; background: var(--surface-raised); }
-.button:disabled { opacity: 0.65; cursor: wait; }
+.button:disabled { opacity: 0.65; cursor: default; }
 .site-nav .button svg { display: none; }
 
 .skip-link {

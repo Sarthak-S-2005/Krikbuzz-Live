@@ -1,14 +1,15 @@
 from random import Random
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, aliased, selectinload
 
 from app.models.cricket import Innings, Match, MatchEvent, Player, Team
 from app.schemas.cricket import (
     DeliveryInput, EventsPage, EventView, InningsScore, InningsView, MatchInput,
-    MatchView, PlayerView, Snapshot, StartInput, TeamInput, TeamView,
+    InningsAnalytics, MatchAnalytics, MatchFormat, MatchStatus, MatchView, OverAnalytics,
+    PlayerView, Snapshot, StartInput, TeamInput, TeamView,
 )
 from app.services.predictions import settle_predictions
 from app.services.scoring import CricketError, eligible_bowlers, new_score, overs, rate, score_delivery
@@ -100,14 +101,59 @@ def match_view(match: Match) -> MatchView:
     )
 
 
-def list_matches(session: Session, limit: int, offset: int) -> list[MatchView]:
-    matches = session.scalars(
-        select(Match).order_by(Match.scheduled_at.desc(), Match.id).offset(offset).limit(limit)
-        .with_for_update(read=True)
+def match_listing():
+    return (
+        select(Match).with_for_update(read=True, of=Match)
         .options(selectinload(Match.home).selectinload(Team.players), selectinload(Match.away).selectinload(Team.players),
                  selectinload(Match.innings))
     )
-    return [match_view(match) for match in matches]
+
+
+def list_matches(
+    session: Session, limit: int, offset: int, *, search: str = "", status: MatchStatus | None = None,
+    format: MatchFormat | None = None, live_first: bool = False,
+) -> list[MatchView]:
+    statement = match_listing()
+    if search := search.strip():
+        home, away = aliased(Team), aliased(Team)
+        pattern = "%" + search.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
+        statement = statement.join(home, Match.home).join(away, Match.away).where(or_(*(
+            column.ilike(pattern, escape="!") for column in (home.name, home.code, away.name, away.code, Match.venue)
+        )))
+    if status is not None:
+        statement = statement.where(Match.status == status)
+    if format is not None:
+        statement = statement.where(Match.format == format)
+    if live_first:
+        statement = statement.order_by(
+            case((Match.status == "live", 0), (Match.status == "scheduled", 1), else_=2),
+            case((Match.status == "scheduled", Match.scheduled_at)).asc(),
+        )
+    statement = statement.order_by(Match.scheduled_at.desc(), Match.id).offset(offset).limit(limit)
+    return [match_view(match) for match in session.scalars(statement)]
+
+
+def analytics(session: Session, match: Match) -> MatchAnalytics:
+    event = MatchEvent
+    rows = session.execute(
+        select(
+            event.innings_number, event.over_number.label("over"),
+            func.max(event.data["runs"].as_integer()).label("total_runs"),
+            func.count().filter(event.legal).label("legal_balls"),
+            func.count().filter(event.legal, event.bat_runs == 0, event.extra_runs == 0).label("dots"),
+            func.count().filter(event.bat_runs == 4).label("fours"),
+            func.count().filter(event.bat_runs == 6).label("sixes"),
+        ).where(event.match_id == match.id, event.kind == "delivery")
+        .group_by(event.innings_number, event.over_number).order_by(event.innings_number, event.over_number)
+    ).mappings()
+    by_innings = {inning.number: [] for inning in match.innings}
+    for row in rows:
+        by_innings[row["innings_number"]].append(OverAnalytics.model_validate(row))
+    return MatchAnalytics(sequence=match.last_sequence, innings=[
+        InningsAnalytics(number=inning.number, batting_team_id=inning.batting_team_id,
+                        completed=inning.score["completed"], overs=by_innings[inning.number])
+        for inning in match.innings
+    ])
 
 
 def read_events(session: Session, match_id: UUID, since: int, limit: int) -> EventsPage:

@@ -10,6 +10,14 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.core.database import Base
 
 
+class MatchFavorite(Base):
+    __tablename__ = "match_favorites"
+
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    match_id: Mapped[UUID] = mapped_column(ForeignKey("matches.id", ondelete="CASCADE"), primary_key=True, index=True)
+    saved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class Prediction(Base):
     __tablename__ = "predictions"
     __table_args__ = (

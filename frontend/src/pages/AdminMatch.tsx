@@ -153,20 +153,34 @@ function AdminMatchContent({ id }: { id: string }) {
 
   useEffect(() => {
     if (!isLive) return
-    let cancelled = false
+    const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout>
+    let inFlight = false
     async function poll() {
+      if (controller.signal.aborted || document.hidden || inFlight) return
+      inFlight = true
       const revision = simRevision.current
       try {
-        const data = await cricketApi.simulation(token, id)
-        if (!cancelled && revision === simRevision.current) { setSimulation(data); setSimError('') }
+        const data = await cricketApi.simulation(token, id, controller.signal)
+        if (!controller.signal.aborted && revision === simRevision.current) { setSimulation(data); setSimError('') }
       } catch (error) {
-        if (!cancelled && revision === simRevision.current) setSimError(errorMessage(error))
+        if (!controller.signal.aborted && revision === simRevision.current) setSimError(errorMessage(error))
+      } finally {
+        inFlight = false
+        if (!controller.signal.aborted && !document.hidden) timer = setTimeout(poll, 5000)
       }
-      if (!cancelled) timer = setTimeout(poll, 2000)
     }
+    function visibilityChanged() {
+      clearTimeout(timer)
+      if (!document.hidden) void poll()
+    }
+    document.addEventListener('visibilitychange', visibilityChanged)
     void poll()
-    return () => { cancelled = true; clearTimeout(timer) }
+    return () => {
+      controller.abort()
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', visibilityChanged)
+    }
   }, [id, isLive, token])
 
   async function apply(action: () => Promise<MatchEvent>, message: string, delivery?: DeliveryInput) {

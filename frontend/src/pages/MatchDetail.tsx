@@ -2,6 +2,9 @@ import { ArrowLeft, Radio } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { extraLabels, MatchFlags, matchTime, notation, playerName, resultText, TeamCode, teamFor } from '../components/Cricket'
+import { FavoriteButton } from '../components/FavoriteButton'
+import { MatchAlerts } from '../components/MatchAlerts'
+import { MatchAnalyticsPanel } from '../components/MatchAnalytics'
 import { useLiveMatch } from '../hooks/useLiveMatch'
 import { MatchIntelligence } from '../components/MatchIntelligence'
 import { useInsights } from '../hooks/useInsights'
@@ -48,11 +51,15 @@ export function ScoreHeader({ match }: { match: Match }) {
       <p>Innings <strong>{innings.number}</strong></p>
       <p>Run rate <strong>{innings.run_rate.toFixed(2)}</strong></p>
       {innings.target !== null && <p>Target <strong>{innings.target}</strong></p>}
+      {innings.target !== null && <p><strong>{innings.target - innings.runs}</strong> needed from <strong>{match.overs_limit * 6 - innings.legal_balls}</strong> balls</p>}
       {innings.required_run_rate !== null && <p>Required rate <strong>{innings.required_run_rate.toFixed(2)}</strong></p>}
       {innings.free_hit && <p className="match-state match-state-live">Free hit next ball</p>}
     </div>}
   </header>
 }
+
+const battingColumns = [['R', 'Runs'], ['B', 'Balls faced'], ['4s', 'Fours'], ['6s', 'Sixes']]
+const bowlingColumns = [['O', 'Overs'], ['R', 'Runs conceded'], ['W', 'Wickets'], ['Wd', 'Wides'], ['Nb', 'No-balls']]
 
 function Scorecard({ match, innings }: { match: Match; innings: Innings }) {
   const batting = teamFor(match, innings.batting_team_id)
@@ -60,10 +67,10 @@ function Scorecard({ match, innings }: { match: Match; innings: Innings }) {
   const extras = Object.entries(innings.extras)
   return <section className="panel cricket-panel">
     <h2>Innings {innings.number} · {batting.name}</h2>
-    <p className="match-meta">{innings.runs}/{innings.wickets} in {innings.overs} overs · {innings.run_rate.toFixed(2)} run rate</p>
+    <p className="match-meta">{innings.runs}/{innings.wickets} in {innings.overs} overs · {innings.run_rate.toFixed(2)} run rate · {innings.completed ? 'Complete' : 'In progress'}</p>
     <table className="score-table">
       <caption>Batting</caption>
-      <thead><tr><th scope="col">Batter</th><th scope="col">R</th><th scope="col">B</th><th scope="col">4s</th><th scope="col">6s</th></tr></thead>
+      <thead><tr><th scope="col">Batter</th>{battingColumns.map(([label, name]) => <th key={label} scope="col" aria-label={name}>{label}</th>)}</tr></thead>
       <tbody>{batting.players.filter(player => innings.batting[player.id]).map(player => {
         const figures = innings.batting[player.id]
         return <tr key={player.id}>
@@ -79,7 +86,7 @@ function Scorecard({ match, innings }: { match: Match; innings: Innings }) {
     </p>
     <table className="score-table">
       <caption>Bowling · {bowling.name}</caption>
-      <thead><tr><th scope="col">Bowler</th><th scope="col">O</th><th scope="col">R</th><th scope="col">W</th><th scope="col">Wd</th><th scope="col">Nb</th></tr></thead>
+      <thead><tr><th scope="col">Bowler</th>{bowlingColumns.map(([label, name]) => <th key={label} scope="col" aria-label={name}>{label}</th>)}</tr></thead>
       <tbody>{bowling.players.filter(player => innings.bowling[player.id]).map(player => {
         const figures = innings.bowling[player.id]
         return <tr key={player.id}>
@@ -108,7 +115,7 @@ function deliveryText(match: Match, event: MatchEvent) {
 function Timeline({ match, events, commentary }: {
   match: Match; events: MatchEvent[]; commentary: Record<number, Commentary>
 }) {
-  return <ol className="event-list" aria-label="Ball-by-ball timeline">
+  return <ol className="event-list" aria-label="Ball-by-ball timeline" tabIndex={0}>
     {[...events].reverse().map(event => <li key={event.sequence} data-sequence={event.sequence}>
       {event.kind === 'state' ? <>
         <span className="event-position">Innings {event.innings_number}</span>
@@ -129,12 +136,14 @@ function Timeline({ match, events, commentary }: {
 }
 
 function MatchDetailContent({ id }: { id: string }) {
-  const { match, events, connection, error, retry, addHistory } = useLiveMatch(id)
+  const { match, events, alerts, connection, error, retry, addHistory, clearAlerts } = useLiveMatch(id, true)
   const analysis = useInsights(id, Boolean(match))
   const history = useRef<AbortController | null>(null)
   const [historyError, setHistoryError] = useState('')
   const [loadingHistory, setLoadingHistory] = useState(false)
   useEffect(() => () => history.current?.abort(), [])
+  const matchTitle = match && `${match.home.name} vs ${match.away.name}`
+  useEffect(() => { if (matchTitle) document.title = `${matchTitle} | Krikbuzz Live` }, [matchTitle])
 
   async function earlier() {
     const controller = new AbortController()
@@ -164,18 +173,31 @@ function MatchDetailContent({ id }: { id: string }) {
       <button className="button button-outline" onClick={retry}>Retry</button></div>}
     {match && <>
       <ScoreHeader match={match} />
-      <ConnectionStatus connection={connection} />
+      <div className="match-toolbar">
+        <ConnectionStatus connection={connection} />
+        <FavoriteButton id={id} />
+      </div>
+      <MatchAlerts match={match} events={alerts} clear={clearAlerts} />
       {match.toss_winner_id && <p className="toss-line">{teamFor(match, match.toss_winner_id).name} won the toss and chose to {match.toss_decision}.</p>}
+      <nav className="match-section-nav" aria-label="Match sections">
+        {innings && <a href="#scorecards">Scorecards</a>}
+        <a href="#ball-by-ball">Ball by ball</a>
+        <a href="#analytics">Analytics</a>
+        <a href="#fan-chat">Fan chat</a>
+      </nav>
       <div className="match-detail-grid">
         <div>
+          {innings && <div id="scorecards" tabIndex={-1}>
+            {[...match.innings].reverse().map(item => <Scorecard match={match} innings={item} key={item.number} />)}
+          </div>}
           {innings && !innings.completed && <section className="panel cricket-panel">
             <h2>At the crease</h2>
             <dl className="crease"><div><dt>Striker</dt><dd>{playerName(match, innings.striker_id)}</dd></div>
               <div><dt>Non-striker</dt><dd>{playerName(match, innings.non_striker_id)}</dd></div>
               <div><dt>Bowler</dt><dd>{playerName(match, innings.bowler_id)}</dd></div></dl>
           </section>}
-          <section className="panel cricket-panel">
-            <h2>Ball by ball</h2>
+          <section className="panel cricket-panel" id="ball-by-ball" tabIndex={-1} aria-labelledby="timeline-title">
+            <h2 id="timeline-title">Ball by ball</h2>
             {recent.length > 0 && <div className="recent-balls" aria-label="Recent deliveries">
               {recent.map(event => <span key={event.sequence} className={`ball-token${event.dismissal ? ' ball-wicket' : ''}`}
                 title={deliveryText(match, event)}>{notation(event)}</span>)}
@@ -192,7 +214,7 @@ function MatchDetailContent({ id }: { id: string }) {
           </section>
         </div>
         <div>
-          {[...match.innings].reverse().map(item => <Scorecard match={match} innings={item} key={item.number} />)}
+          <MatchAnalyticsPanel match={match} />
           <PredictionPanel match={match} />
           <MatchIntelligence match={match} snapshot={analysis.snapshot} />
           <MatchChat match={id} />

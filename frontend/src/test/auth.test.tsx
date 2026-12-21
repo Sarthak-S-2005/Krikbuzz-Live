@@ -114,7 +114,7 @@ test('restores a stored session with a Bearer token and logs out', async () => {
     headers: { Authorization: 'Bearer stored-token' },
   }))
   await user.click(screen.getByRole('button', { name: 'Log out' }))
-  expect(await screen.findByRole('heading', { name: 'No live matches yet' })).toBeInTheDocument()
+  expect(await screen.findByText('You’re logged out.')).toBeInTheDocument()
   expect(sessionStorage.getItem(SESSION_KEY)).toBeNull()
 })
 

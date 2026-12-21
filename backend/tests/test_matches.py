@@ -180,6 +180,69 @@ def test_results_and_persisted_reconstruction(world, closing_shot, expected, mar
             assert score == InningsScore.model_validate(innings.score)
 
 
+def test_discovery_filters_before_pagination(world):
+    live_id, teams = world.setup()
+    scheduled_id, _ = world.setup(start=False)
+    with world.factory.begin() as session:
+        session.get(Match, UUID(live_id)).venue = "Batch Five 100%_Park"
+        session.get(Match, UUID(scheduled_id)).format = "ODI"
+    client = world.client
+    path = "/api/matches"
+    assert client.get(path, params={"limit": 1, "live_first": "true"}).json()[0]["id"] == live_id
+    assert client.get(path, params={"limit": 1, "status": "scheduled", "format": "ODI"}).json()[0]["id"] == scheduled_id
+    assert client.get(path, params={"q": teams[1]["code"].lower(), "limit": 1}).json()[0]["id"] == live_id
+    assert client.get(path, params={"q": "%_park"}).json()[0]["id"] == live_id
+    assert client.get(path, params={"q": "%nomatch%"}).json() == []
+    assert client.get(path, params={"status": "unknown"}).status_code == 422
+    assert client.get(path, params={"q": "x" * 121}).status_code == 422
+
+
+def test_favorites_are_idempotent_and_private(world):
+    match_id, _ = world.setup(start=False)
+    client = world.client
+    listing = "/api/account/favorites"
+    path = f"{listing}/{match_id}"
+    for method in ("GET", "PUT", "DELETE"):
+        assert client.request(method, path).status_code == 401
+    assert client.put(f"{listing}/{uuid4()}", headers=world.fan).status_code == 404
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(lambda _: client.put(path, headers=world.fan), range(2)))
+    assert all(response.status_code == 200 and response.json() == {"saved": True} for response in responses)
+    assert client.get(path, headers=world.admin).json() == {"saved": False}
+    assert client.delete(path, headers=world.admin).json() == {"saved": False}
+    result = client.get(listing, headers=world.fan)
+    assert result.headers["cache-control"] == "no-store"
+    assert [item["id"] for item in result.json()] == [match_id]
+    assert client.get(listing, params={"offset": 1}, headers=world.fan).json() == []
+    for _ in range(2):
+        assert client.delete(path, headers=world.fan).json() == {"saved": False}
+    assert client.get(listing, headers=world.fan).json() == []
+
+
+def test_analytics_groups_legal_deliveries_and_extras(world):
+    match_id, teams = world.setup(overs=2)
+    url = f"/api/matches/{match_id}/analytics"
+    empty = world.client.get(url).json()
+    assert empty == {"sequence": 1, "innings": [{
+        "number": 1, "batting_team_id": teams[0]["id"], "completed": False, "overs": [],
+    }]}
+    for fields in [
+        {"extra_type": "wide", "extra_runs": 1},
+        {"extra_type": "no_ball", "extra_runs": 1, "bat_runs": 4},
+        {"extra_type": "bye", "extra_runs": 1},
+        {}, {"bat_runs": 6}, {}, {}, {},
+        {"bowler_id": teams[1]["players"][1]["id"], "bat_runs": 1},
+    ]:
+        assert world.deliver(match_id, **fields).status_code == 200
+    payload = world.client.get(url).json()
+    assert payload["sequence"] == 10
+    assert payload["innings"][0]["completed"] is False
+    assert payload["innings"][0]["overs"] == [
+        {"over": 1, "total_runs": 13, "legal_balls": 6, "dots": 4, "fours": 1, "sixes": 1},
+        {"over": 2, "total_runs": 14, "legal_balls": 1, "dots": 0, "fours": 0, "sixes": 0},
+    ]
+
+
 def test_concurrent_serialization_and_retry(world):
     match_id, _ = world.setup(overs=2)
     barrier = Barrier(6, timeout=5)
@@ -437,7 +500,10 @@ def test_migration_downgrade_upgrade_in_rolled_back_transaction(db_client):
         engagement_tables = {"predictions", "chat_messages", "chat_moderation"}
         config = Config(Path(__file__).resolve().parents[1] / "alembic.ini")
         config.attributes["connection"] = connection
-        assert connection.scalar(text("select version_num from alembic_version")) == "0004"
+        assert connection.scalar(text("select version_num from alembic_version")) == "0005"
+        assert "match_favorites" in inspect(connection).get_table_names()
+        command.downgrade(config, "0004")
+        assert "match_favorites" not in inspect(connection).get_table_names()
         assert "ai_work" in inspect(connection).get_table_names()
         command.downgrade(config, "0003")
         assert "ai_work" not in inspect(connection).get_table_names()
@@ -449,7 +515,7 @@ def test_migration_downgrade_upgrade_in_rolled_back_transaction(db_client):
         assert set(inspect(connection).get_table_names()) == {"users", "alembic_version"}
         assert connection.scalar(select(func.count()).select_from(User)) == users
         command.upgrade(config, "head")
-        assert cricket_tables | engagement_tables | {"ai_work"} <= set(inspect(connection).get_table_names())
+        assert cricket_tables | engagement_tables | {"ai_work", "match_favorites"} <= set(inspect(connection).get_table_names())
         assert connection.scalar(select(func.count()).select_from(User)) == users
         command.check(config)
         connection.rollback()

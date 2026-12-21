@@ -28,7 +28,7 @@ export function MatchChat({ match }: { match: string }) {
     void room.loadOlder()
   }
 
-  return <section className="panel cricket-panel engagement-panel" aria-labelledby="chat-title">
+  return <section className="panel cricket-panel engagement-panel" id="fan-chat" tabIndex={-1} aria-labelledby="chat-title">
     <div className="engagement-heading"><h2 id="chat-title">Fan chat</h2>
       <span className="match-meta" role="status">{room.connection}</span></div>
     {room.loading && <p role="status">Loading chat…</p>}
@@ -61,6 +61,7 @@ function ChatComposer({ match, token, revision }: { match: string; token: string
   const [mutedUntil, setMutedUntil] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [statusError, setStatusError] = useState('')
+  const [statusReady, setStatusReady] = useState(false)
   const [busy, setBusy] = useState(false)
   const [refresh, setRefresh] = useState(0)
   const [sent, setSent] = useState(false)
@@ -70,12 +71,18 @@ function ChatComposer({ match, token, revision }: { match: string; token: string
 
   useEffect(() => () => submitting.current?.abort(), [])
   useEffect(() => {
+    if (revision === 0) return
     const aborter = new AbortController()
     engagementApi.chatStatus(match, token, aborter.signal).then(status => {
+      if (aborter.signal.aborted) return
       setMutedUntil(status.muted_until)
+      setStatusReady(true)
       setStatusError('')
     }).catch(cause => {
-      if (!aborter.signal.aborted) setStatusError(errorMessage(cause))
+      if (!aborter.signal.aborted) {
+        setStatusReady(false)
+        setStatusError(errorMessage(cause))
+      }
     })
     return () => aborter.abort()
   }, [match, token, revision, refresh])
@@ -90,7 +97,7 @@ function ChatComposer({ match, token, revision }: { match: string; token: string
   async function send(event: FormEvent) {
     event.preventDefault()
     const body = draft.trim()
-    if (!body || busy || mutedUntil || count > CHAT_LIMIT) return
+    if (!body || busy || !statusReady || mutedUntil || count > CHAT_LIMIT) return
     const current = pending.current?.body === body ? pending.current : { id: crypto.randomUUID(), body }
     pending.current = current
     const controller = new AbortController()
@@ -116,12 +123,15 @@ function ChatComposer({ match, token, revision }: { match: string; token: string
 
   return <form className="chat-composer" onSubmit={send}>
     {mutedUntil && <p className="notice" role="status">You are muted until {dateTime(mutedUntil)}.</p>}
-    {statusError && <p className="form-error" role="alert">{statusError}</p>}
+    {statusError && <div className="match-feedback">
+      <p className="form-error" role="alert">{statusError}</p>
+      <button type="button" className="button button-outline" onClick={() => setRefresh(value => value + 1)}>Retry posting status</button>
+    </div>}
     <label className="form-field">Message<textarea rows={2} value={draft} disabled={busy || Boolean(mutedUntil)}
       aria-describedby="chat-count" onChange={event => { setDraft(event.target.value); setSent(false) }} /></label>
     <div className="engagement-heading">
       <span className={count > CHAT_LIMIT ? 'field-error' : 'match-meta'} id="chat-count">{count}/{CHAT_LIMIT}</span>
-      <button className="button button-primary" disabled={busy || Boolean(mutedUntil) || !draft.trim() || count > CHAT_LIMIT}>
+      <button className="button button-primary" disabled={busy || !statusReady || Boolean(mutedUntil) || !draft.trim() || count > CHAT_LIMIT}>
         {busy ? 'Sending…' : 'Send message'}
       </button>
     </div>

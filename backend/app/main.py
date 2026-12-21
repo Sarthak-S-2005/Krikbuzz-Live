@@ -8,6 +8,7 @@ from sqlalchemy.orm import sessionmaker
 from app.api.auth import router as auth_router
 from app.api.intelligence import router as intelligence_router
 from app.api.chat import router as chat_router
+from app.api.favorites import router as favorites_router
 from app.api.predictions import router as predictions_router
 from app.api.matches import admin as match_admin_router, router as matches_router
 from app.core.config import Settings
@@ -58,10 +59,11 @@ def create_app(settings: Settings | None = None, *, ai_settings: AISettings | No
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
-        allow_methods=["GET", "POST"],
+        allow_methods=["GET", "POST", "PUT", "DELETE"],
         allow_headers=["Authorization", "Content-Type"],
     )
     app.include_router(auth_router)
+    app.include_router(favorites_router)
     app.include_router(matches_router)
     app.include_router(match_admin_router)
     app.include_router(live_router)

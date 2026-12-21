@@ -46,7 +46,7 @@ export function MatchFlags({ match }: { match: Match }) {
 }
 
 export function MatchCard({ match, admin = false }: { match: Match; admin?: boolean }) {
-  return <Link className="panel match-card" to={`${admin ? '/admin' : ''}/matches/${match.id}`}>
+  return <Link className="panel match-card" data-status={match.status} to={`${admin ? '/admin' : ''}/matches/${match.id}`}>
     <div className="match-card-top">
       <MatchFlags match={match} /> <ArrowUpRight size={18} aria-hidden="true" />
     </div>

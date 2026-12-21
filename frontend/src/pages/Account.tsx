@@ -21,6 +21,11 @@ export function Account() {
         </dl>
         <Link className="button button-primary" to="/">Go to match centre <ArrowRight size={18} aria-hidden="true" /></Link>
       </section>
+      <section className="panel cricket-panel">
+        <h2>Saved matches</h2>
+        <p className="match-meta">Find the fixtures you’ve bookmarked.</p>
+        <Link className="button button-outline history-button" to="/account/favorites">View saved matches</Link>
+      </section>
       {user.role === 'fan' && <PredictionHistory key={session.token} token={session.token} />}
     </div>
   )

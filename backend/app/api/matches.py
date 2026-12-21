@@ -8,7 +8,8 @@ from sqlalchemy.orm import Session
 from app.api.dependencies import require_admin
 from app.core.database import DbSession
 from app.schemas.cricket import (
-    MAX_SEQUENCE, DeliveryInput, EventsPage, EventView, MatchInput, MatchView,
+    MAX_SEQUENCE, DeliveryInput, EventsPage, EventView, MatchAnalytics, MatchFormat,
+    MatchInput, MatchStatus, MatchView,
     SimulatorInput, SimulatorView, Snapshot, StartInput, TeamInput, TeamView,
 )
 from app.services import matches
@@ -22,8 +23,12 @@ admin = APIRouter(prefix="/api/admin", tags=["match administration"], dependenci
 def list_matches(
     session: DbSession, limit: Annotated[int, Query(ge=1, le=50)] = 30,
     offset: Annotated[int, Query(ge=0, le=10000)] = 0,
+    q: Annotated[str, Query(max_length=120, pattern=r"^[^\x00-\x1f\x7f]*$")] = "",
+    status: MatchStatus | None = None,
+    format: MatchFormat | None = None,
+    live_first: bool = False,
 ) -> list[MatchView]:
-    return matches.list_matches(session, limit, offset)
+    return matches.list_matches(session, limit, offset, search=q, status=status, format=format, live_first=live_first)
 
 
 @router.get("/{match_id}")
@@ -34,6 +39,11 @@ def get_match(match_id: UUID, session: DbSession) -> Snapshot:
 @router.get("/{match_id}/scorecard")
 def get_scorecard(match_id: UUID, session: DbSession) -> MatchView:
     return matches.match_view(matches.get_match(session, match_id))
+
+
+@router.get("/{match_id}/analytics")
+def get_analytics(match_id: UUID, session: DbSession) -> MatchAnalytics:
+    return matches.analytics(session, matches.get_match(session, match_id))
 
 
 @router.get("/{match_id}/events")

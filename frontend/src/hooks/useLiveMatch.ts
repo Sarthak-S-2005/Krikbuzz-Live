@@ -3,8 +3,8 @@ import { cricketApi, errorMessage } from '../services/cricket'
 import type { Match, MatchEvent, MatchMessage } from '../types/cricket'
 
 type Connection = 'connecting' | 'connected' | 'reconnecting' | 'unavailable'
-type LiveState = { match: Match | null; events: MatchEvent[]; connection: Connection; error: string | null }
-const initial: LiveState = { match: null, events: [], connection: 'connecting', error: null }
+type LiveState = { match: Match | null; events: MatchEvent[]; alerts: MatchEvent[]; connection: Connection; error: string | null }
+const initial: LiveState = { match: null, events: [], alerts: [], connection: 'connecting', error: null }
 
 function mergeEvents(existing: MatchEvent[], incoming: MatchEvent[]) {
   const bySequence = new Map(existing.map(event => [event.sequence, event]))
@@ -12,7 +12,12 @@ function mergeEvents(existing: MatchEvent[], incoming: MatchEvent[]) {
   return [...bySequence.values()].sort((a, b) => a.sequence - b.sequence)
 }
 
-export function useLiveMatch(id: string) {
+function isAlert(event: MatchEvent) {
+  return Boolean(event.dismissal || event.data.action === 'match_started' ||
+    event.data.phase === 'innings_break' || event.data.phase === 'completed')
+}
+
+export function useLiveMatch(id: string, includeAlerts = false) {
   const [state, setState] = useState(initial)
   const [attempt, setAttempt] = useState(0)
 
@@ -76,6 +81,7 @@ export function useLiveMatch(id: string) {
           match: message.match && message.match.last_sequence >= (current.match?.last_sequence ?? 0)
             ? message.match : current.match,
           events: mergeEvents(current.events, [message.event]),
+          alerts: includeAlerts && isAlert(message.event) ? [...current.alerts.slice(-2), message.event] : current.alerts,
           connection: caughtUp ? 'connected' : current.connection,
         }))
       }
@@ -99,7 +105,7 @@ export function useLiveMatch(id: string) {
         return {
           match: snapshot.match,
           events: mergeEvents(keepHistory ? current.events : [], snapshot.recent_events),
-          connection: 'connecting', error: null,
+          alerts: [], connection: 'connecting', error: null,
         }
       })
       connect()
@@ -114,10 +120,11 @@ export function useLiveMatch(id: string) {
       clearTimeout(watchdog)
       socket?.close()
     }
-  }, [id, attempt])
+  }, [id, attempt, includeAlerts])
 
   return {
     ...state,
+    clearAlerts: () => setState(current => ({ ...current, alerts: [] })),
     retry: () => setAttempt(value => value + 1),
     addHistory: (events: MatchEvent[]) => {
       setState(current => current.match?.id === id

@@ -70,6 +70,24 @@ export interface MatchEvent {
 }
 
 export interface Snapshot { match: Match; recent_events: MatchEvent[] }
+export interface OverAnalytics {
+  over: number
+  total_runs: number
+  legal_balls: number
+  dots: number
+  fours: number
+  sixes: number
+}
+
+export interface InningsAnalytics {
+  number: number
+  batting_team_id: string
+  completed: boolean
+  overs: OverAnalytics[]
+}
+
+export interface MatchAnalytics { sequence: number; innings: InningsAnalytics[] }
+
 export interface EventsPage { events: MatchEvent[]; has_more: boolean; next_since: number }
 
 export type MatchMessage =

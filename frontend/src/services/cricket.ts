@@ -1,9 +1,9 @@
 import { request } from './api'
-import type { DeliveryInput, EventsPage, Match, MatchEvent, MatchFormat, Simulation, Snapshot, Team } from '../types/cricket'
+import type { DeliveryInput, EventsPage, Match, MatchAnalytics, MatchEvent, MatchFormat, MatchStatus, Simulation, Snapshot, Team } from '../types/cricket'
 
-function admin<T>(token: string, path: string, data?: object) {
+function admin<T>(token: string, path: string, data?: object, signal?: AbortSignal) {
   const authorization = { Authorization: `Bearer ${token}` }
-  if (data === undefined) return request<T>(`/api/admin${path}`, { headers: authorization })
+  if (data === undefined) return request<T>(`/api/admin${path}`, { headers: authorization, signal })
   return request<T>(`/api/admin${path}`, {
     method: 'POST',
     headers: { ...authorization, 'Content-Type': 'application/json' },
@@ -12,8 +12,17 @@ function admin<T>(token: string, path: string, data?: object) {
 }
 
 export const cricketApi = {
-  list: (signal: AbortSignal, offset = 0, limit = 30) =>
-    request<Match[]>(`/api/matches?offset=${offset}&limit=${limit}`, { signal }),
+  list: (signal: AbortSignal, offset = 0, limit = 30, options: {
+    q?: string; status?: MatchStatus; format?: MatchFormat; liveFirst?: boolean
+  } = {}) => {
+    const params = new URLSearchParams({ offset: String(offset), limit: String(limit) })
+    if (options.q) params.set('q', options.q)
+    if (options.status) params.set('status', options.status)
+    if (options.format) params.set('format', options.format)
+    if (options.liveFirst) params.set('live_first', 'true')
+    return request<Match[]>(`/api/matches?${params}`, { signal })
+  },
+  analytics: (id: string, signal: AbortSignal) => request<MatchAnalytics>(`/api/matches/${id}/analytics`, { signal }),
   snapshot: (id: string, signal: AbortSignal) => request<Snapshot>(`/api/matches/${id}`, { signal }),
   earlier: (id: string, before: number, signal: AbortSignal) =>
     request<EventsPage>(`/api/matches/${id}/events?before=${before}&limit=40`, { signal }),
@@ -29,7 +38,7 @@ export const cricketApi = {
   delivery: (token: string, id: string, input: DeliveryInput) =>
     admin<MatchEvent>(token, `/matches/${id}/deliveries`, input),
   nextInnings: (token: string, id: string) => admin<MatchEvent>(token, `/matches/${id}/innings`, {}),
-  simulation: (token: string, id: string) => admin<Simulation>(token, `/matches/${id}/simulator`),
+  simulation: (token: string, id: string, signal: AbortSignal) => admin<Simulation>(token, `/matches/${id}/simulator`, undefined, signal),
   simulate: (token: string, id: string, action: 'start' | 'pause' | 'resume' | 'stop', interval: number, seed?: number) =>
     admin<Simulation>(token, `/matches/${id}/simulator`, { action, interval, seed }),
 }

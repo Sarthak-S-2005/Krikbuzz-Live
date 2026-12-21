@@ -86,7 +86,8 @@ afterEach(() => vi.unstubAllGlobals())
 
 test('lists database matches, filters by status and links to details', async () => {
   const user = userEvent.setup()
-  fetchMock(() => Response.json([scheduled, { ...updated(2, 4), id: 'second' }]))
+  const fetcher = fetchMock(url => Response.json(url.includes('status=scheduled')
+    ? [scheduled] : [scheduled, { ...updated(2, 4), id: 'second' }]))
   startAt('/')
   expect(screen.getByRole('status')).toHaveTextContent('Loading matches')
   const card = await screen.findByRole('link', { name: /Live.*Harbour Hawks/ })
@@ -94,7 +95,8 @@ test('lists database matches, filters by status and links to details', async () 
   expect(card).toHaveTextContent('4/0 (0.1)')
   await user.click(screen.getByRole('button', { name: 'Upcoming' }))
   expect(screen.queryByRole('link', { name: /Live Simulated T20/ })).toBeNull()
-  expect(screen.getByRole('link', { name: /Upcoming.*Harbour Hawks/ })).toHaveAttribute('href', `/matches/${id}`)
+  expect(await screen.findByRole('link', { name: /Upcoming.*Harbour Hawks/ })).toHaveAttribute('href', `/matches/${id}`)
+  expect(fetcher.mock.calls.at(-1)?.[0]).toContain('status=scheduled')
 })
 
 test('shows the list error, then the empty state after retry', async () => {
@@ -104,7 +106,7 @@ test('shows the list error, then the empty state after retry', async () => {
   startAt('/')
   expect(await screen.findByRole('alert')).toHaveTextContent('Match data unavailable')
   await user.click(screen.getByRole('button', { name: 'Retry' }))
-  expect(await screen.findByRole('heading', { name: 'No live matches yet' })).toBeInTheDocument()
+  expect(await screen.findByRole('heading', { name: 'No fixtures yet' })).toBeInTheDocument()
 })
 
 test('renders REST scorecard, applies ordered live updates and ignores duplicates', async () => {
@@ -117,12 +119,13 @@ test('renders REST scorecard, applies ordered live updates and ignores duplicate
   expect(FakeSocket.instances[0].url).toContain('since=1')
   handshake(FakeSocket.instances[0], active)
   expect(screen.getByText('Live updates connected')).toBeInTheDocument()
-  const four = delivery(2, 4, 4)
+  const four = { ...delivery(2, 4, 4), dismissal: 'run_out' as const, dismissed_id: 'h1' }
   frame(FakeSocket.instances[0], four, updated(2, 4))
   frame(FakeSocket.instances[0], four, updated(2, 88))
   expect(screen.getAllByText('4/0').length).toBeGreaterThan(0)
   expect(within(screen.getByRole('list', { name: 'Ball-by-ball timeline' })).getAllByRole('listitem')).toHaveLength(1)
   expect(screen.queryByText('88/0')).toBeNull()
+  expect(within(screen.getByRole('log', { name: 'Recent match alerts' })).getAllByText(/Wicket/)).toHaveLength(1)
 })
 
 test('reconnects from the last applied cursor after a gap and catches up in sequence', async () => {

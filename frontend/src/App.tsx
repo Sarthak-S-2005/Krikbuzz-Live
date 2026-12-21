@@ -3,6 +3,7 @@ import { AppLayout } from './components/AppLayout'
 import { AuthProvider } from './components/AuthProvider'
 import { ProtectedRoute } from './components/ProtectedRoute'
 import { Account } from './pages/Account'
+import { Favorites } from './pages/Favorites'
 import { AdminMatch } from './pages/AdminMatch'
 import { AdminMatches } from './pages/AdminMatches'
 import { AdminChat } from './pages/AdminChat'
@@ -29,6 +30,7 @@ export function App() {
           <Route path="signup" element={<AuthPage key="signup" mode="signup" />} />
           <Route element={<ProtectedRoute />}>
             <Route path="account" element={<Account />} />
+            <Route path="account/favorites" element={<Favorites />} />
           </Route>
           <Route path="*" element={
             <section className="panel session-status session-error">

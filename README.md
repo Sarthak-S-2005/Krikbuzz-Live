@@ -64,7 +64,7 @@ venv\Scripts\python.exe -c "from getpass import getpass, GetPassWarning; from pa
 | `JWT_TTL_MINUTES` | Access token lifetime, 60 minutes by default. |
 | `CORS_ORIGINS` | JSON array of permitted HTTP(S) origins. Use `[]` for a same-origin setup. |
 
-Apply the app database migration and confirm that its revision is current. Revision `0002` adds the cricket tables after `0001`. Revision `0003` adds fan engagement and `0004` adds cricket intelligence. The upgrades preserve existing data. The first command checks the configured test database and role. Validate the isolated downgrade and re-upgrade before applying the forward migration to the application database.
+Apply the app database migration and confirm that its revision is current. Revision `0002` adds the cricket tables after `0001`. Revisions `0003` and `0004` add fan engagement and cricket intelligence. Revision `0005` adds match favorites. The forward migrations preserve existing data. The first command checks the configured test database and role. Validate the isolated downgrade and re-upgrade before applying the forward migration to the application database.
 
 ```cmd
 venv\Scripts\python.exe -c "from dotenv import dotenv_values; from psycopg import connect; url=dotenv_values('.env')['TEST_DATABASE_URL'].replace('postgresql+psycopg://','postgresql://',1); db=connect(url,connect_timeout=5); assert db.execute('SELECT current_database(), current_user').fetchone()==('krikbuzz_live_test','krikbuzz_app'); db.close(); print('krikbuzz_live_test connection OK')"
@@ -185,7 +185,7 @@ npm --prefix frontend run typecheck
 npm --prefix frontend run build
 ```
 
-The backend suite runs scoring, authentication, PostgreSQL, authorization, WebSocket and simulator checks. Integration tests verify the dedicated `krikbuzz_live_test` database and `krikbuzz_app` role before migrating or cleaning up tagged fixtures. Migration reversal is tested only there, in a rolled-back transaction. A blank test URL skips tests that need PostgreSQL. Use `-m postgres` to select just the Batch 2 PostgreSQL suite.
+The backend suite runs scoring, authentication, PostgreSQL, authorization, WebSocket and simulator checks. Integration tests verify the dedicated `krikbuzz_live_test` database and `krikbuzz_app` role before migrating or cleaning up tagged fixtures. Migration reversal is tested only there, in a rolled-back transaction. A blank test URL skips tests that need PostgreSQL. Use `-m postgres` to select tests marked for PostgreSQL.
 
 ## Deployment
 
@@ -323,3 +323,47 @@ Provider tests use mocked HTTP replies. Verify each configured account and model
 The local assistant covers supported cricket topics and the latest 32 deliveries. Highlights describe recorded incidents. The application does not infer an unrecorded turning point or predict a live winner. External models choose from grounded responses and wording rather than generating unrestricted match reports. Local moderation patterns are advisory and can miss obfuscated content or other languages. Redaction is heuristic, so review provider data-handling terms before enabling external moderation.
 
 Ask limits, provider quotas and fast notification are per process in the documented single-worker deployment. The worker bounds active processing rather than dropping committed work, so the durable backlog can grow during a long outage or sustained write load. Its older jobs are handled locally. There is no automatic work or moderation retention policy. Measure production load before adding capacity, and coordinate provider quotas and scoring simulator ownership before scaling workers.
+
+## Batch 5 product enhancements
+
+### Discover and save fixtures
+
+Search for a team name, team code or venue in **Match centre**, then combine the search with status and format filters. The URL keeps the filters and page for refresh and browser navigation. Live matches lead the combined view, followed by the nearest upcoming fixtures and the latest results. Results are paged in PostgreSQL. The first page of **All matches** and **Live** refreshes every 30 seconds while the tab is visible.
+
+After signing in as a fan or administrator, select **Save match** on a scorecard. The **Saved** button removes that match when pressed again. Open **Saved matches** from **My account**, the match centre, or a saved scorecard. Favorites are private to the signed-in account, and removing a favorite leaves the fixture and score intact.
+
+### Match analytics and live alerts
+
+Select **Show analytics** for cumulative runs by over, a side-by-side innings comparison, and counts of fours, sixes and dot balls. The chart labels a partial over by its legal ball count and distinguishes an innings in progress from a completed innings. Dot balls are legal deliveries that add zero runs. The score header shows the chase target, runs needed, legal balls remaining and required run rate during an active chase.
+
+Analytics group stored scoring events under the same match read lock as the scorecard. A response identifies the committed scoring sequence and contains at most 50 over rows per innings. Opening the chart loads it on demand. During play, the chart coalesces score changes and refreshes when visible. It shows the last loaded sequence during a refresh.
+
+**Live alerts** appear on the scorecard for match start, wickets, the first innings ending and the match result. The alert list shows up to three recent scoring events. Clear it or toggle the alerts off for the browser tab. A reconnect can surface milestones missed while the page was open. Refreshing starts from the current score and leaves past milestones in the timeline.
+
+### Additional API behavior
+
+| Method and route | Behavior |
+| --- | --- |
+| `GET /api/matches` | Optional `q` (up to 120 characters), `status` (`live`, `scheduled` or `completed`), `format` (`T20`, `ODI` or `Custom`) and `live_first=true`. Search is a case-insensitive literal substring of a team name, code or venue. The default array response and default scheduled-date ordering are preserved. |
+| `GET /api/matches/{id}/analytics` | Public innings statistics and per-over totals at the returned scoring sequence. |
+| `GET /api/account/favorites?limit=20&offset=0` | Private page of match cards in most recently saved order. |
+| `GET /api/account/favorites/{id}` | Read the signed-in account's saved status. |
+| `PUT /api/account/favorites/{id}` | Save a fixture for the signed-in account. Repeated saves converge on one row. |
+| `DELETE /api/account/favorites/{id}` | Remove the signed-in account's bookmark. Repeated removals return the same saved status. |
+
+Favorite status routes return `{"saved": true}` or `{"saved": false}`. All favorite routes require the existing Bearer token. Revision `0005` adds `match_favorites` with a composite account and match primary key. Reversing the revision removes the favorites table and any saved bookmarks. Use the isolated test database for downgrade validation. Batch 5 uses the existing Python and Node dependencies.
+
+### Local validation and limits
+
+From Windows CMD at the repository root, run the commands in **Testing**, then check the installed Node packages and schema.
+
+```cmd
+npm --prefix frontend ls --all
+venv\Scripts\python.exe -m alembic -c backend\alembic.ini current --check-heads
+venv\Scripts\python.exe -m alembic -c backend\alembic.ini check
+git diff --check
+```
+
+For the browser walkthrough, use independent administrator and fan sessions. Filter persisted fixtures, save a match, refresh and revisit it from **My account**. Open analytics, start scoring from the administrator session, and check the fan scorecard and alerts during play and after reconnect. The consolidated PostgreSQL regression suite exercises migration reversal, ownership, duplicate writes and analytics with legal and illegal deliveries.
+
+Alerts are scoped to the open scorecard. Saved matches have no background notification inbox, and prediction settlements appear on the prediction panel, account and leaderboard. Incomplete innings show the deliveries scored so far. Historical player statistics and partnership breakdowns are outside this batch. Live Gemini and Groq validation and deployment remain deferred.

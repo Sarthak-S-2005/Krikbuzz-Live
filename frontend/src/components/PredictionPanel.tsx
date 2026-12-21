@@ -32,7 +32,9 @@ function PredictionContent({ match, token, anonymous }: { match: Match; token: s
     if (!token) return
     const aborter = new AbortController()
     engagementApi.prediction(match.id, token, aborter.signal).then(next => {
+      if (aborter.signal.aborted) return
       setState(next)
+      setError('')
       setTeam(previous => previous || next.prediction?.team_id || '')
     }).catch(cause => {
       if (!aborter.signal.aborted) setError(errorMessage(cause))
@@ -58,8 +60,10 @@ function PredictionContent({ match, token, anonymous }: { match: Match; token: s
     setError('')
     setNotice('')
     try {
-      const next = await engagementApi.predict(match.id, token, team, lifetime.controller.signal)
-      setState(next)
+      const signal = lifetime.controller.signal
+      const next = await engagementApi.predict(match.id, token, team, signal)
+      if (signal.aborted) return
+      setState(current => current?.prediction?.settled_at ? current : next)
       setNotice('Prediction saved.')
     } catch (cause) {
       if (!lifetime.controller.signal.aborted) {

@@ -14,8 +14,12 @@ export function AppLayout() {
     const titles: Record<string, string> = {
       '/login': 'Log in', '/signup': 'Sign up', '/account': 'My account',
       '/leaderboard': 'Leaderboard', '/predictions/upcoming': 'Upcoming predictions',
+      '/account/favorites': 'Saved matches', '/admin': 'Manage matches',
     }
-    document.title = titles[pathname] ? `${titles[pathname]} | Krikbuzz Live` : 'Krikbuzz Live | Match Centre'
+    const routeTitle = pathname.startsWith('/admin/matches/')
+      ? (pathname.endsWith('/chat') ? 'Chat moderation' : 'Match scoring')
+      : pathname.startsWith('/matches/') ? 'Match scorecard' : 'Match centre'
+    document.title = `${titles[pathname] ?? routeTitle} | Krikbuzz Live`
 
     if (previousPath.current !== pathname) {
       main.current?.focus()
