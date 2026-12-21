@@ -19,7 +19,13 @@ function startAt(path: string) {
 
 function mockFetch() {
   const fetcher = vi.fn<typeof fetch>()
-  vi.stubGlobal('fetch', fetcher)
+  vi.stubGlobal('fetch', (path: string, options?: RequestInit) => {
+    if (path.startsWith('/api/predictions/history')) return Promise.resolve(Response.json({ items: [], has_more: false }))
+    if (path === '/api/leaderboard/me') return Promise.resolve(Response.json({
+      rank: null, name: fan.name, points: 0, settled: 0, correct: 0, incorrect: 0, accuracy: null,
+    }))
+    return fetcher(path, options)
+  })
   return fetcher
 }
 
@@ -51,7 +57,7 @@ test('signs up, stores the token and opens the account', async () => {
   await enterCredentials(user, 'sample test phrase')
   await user.click(screen.getByRole('button', { name: 'Create account' }))
   expect(await screen.findByRole('heading', { name: 'My account' })).toBeInTheDocument()
-  expect(screen.getByRole('status')).toHaveTextContent('Cricket Fan')
+  expect(screen.getByText(/signed in as Cricket Fan/)).toBeInTheDocument()
   expect(sessionStorage.getItem(SESSION_KEY)).toBe('signup-token')
   expect(fetcher).toHaveBeenCalledWith('/api/auth/signup', expect.objectContaining({
     method: 'POST',

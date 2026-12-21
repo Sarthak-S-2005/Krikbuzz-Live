@@ -5,6 +5,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import sessionmaker
 
 from app.api.auth import router as auth_router
+from app.api.chat import router as chat_router
+from app.api.predictions import router as predictions_router
 from app.api.matches import admin as match_admin_router, router as matches_router
 from app.core.config import Settings
 from app.core.database import database_engine
@@ -34,6 +36,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.session_factory = factory
     app.state.match_hub = hub
+    app.state.chat_hub = MatchHub()
     register_error_handlers(app)
     app.add_middleware(
         CORSMiddleware,
@@ -45,6 +48,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(matches_router)
     app.include_router(match_admin_router)
     app.include_router(live_router)
+    app.include_router(predictions_router)
+    app.include_router(chat_router)
 
     @app.get("/api/health")
     def health() -> dict[str, str]:

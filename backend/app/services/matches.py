@@ -1,7 +1,7 @@
 from random import Random
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, selectinload
 
@@ -10,6 +10,7 @@ from app.schemas.cricket import (
     DeliveryInput, EventsPage, EventView, InningsScore, InningsView, MatchInput,
     MatchView, PlayerView, Snapshot, StartInput, TeamInput, TeamView,
 )
+from app.services.predictions import settle_predictions
 from app.services.scoring import CricketError, eligible_bowlers, new_score, overs, rate, score_delivery
 
 EVENT_PAGE_SIZE = 100
@@ -146,6 +147,7 @@ def begin_innings(session: Session, match: Match, batting: UUID, bowling: UUID, 
     session.flush()
     event = MatchEvent(
         match_id=match.id, sequence=match.last_sequence, innings_number=match.current_innings, kind="state",
+        created_at=session.scalar(select(func.clock_timestamp())),
         data={
             "action": action, "phase": "playing", "simulated": match.simulated,
             "batting_team_id": str(batting), "bowling_team_id": str(bowling),
@@ -212,6 +214,8 @@ def submit_delivery(
             match.margin = first_runs - score.runs
         else:
             match.result = "tie"
+
+        settle_predictions(session, match)
 
     match.simulated = match.simulated or simulated
     return append_event(

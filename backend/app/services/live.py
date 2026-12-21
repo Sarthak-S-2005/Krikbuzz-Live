@@ -3,6 +3,7 @@ from collections import defaultdict
 from contextlib import contextmanager, suppress
 from uuid import UUID
 
+from anyio import CancelScope
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
@@ -125,7 +126,9 @@ async def match_socket(socket: WebSocket, match_id: str):
         finally:
             for task in tasks:
                 task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
+            # Drain cancelled child tasks even if the ASGI server cancels the connection scope.
+            with CancelScope(shield=True):
+                await asyncio.gather(*tasks, return_exceptions=True)
     except CricketError as exc:
         with suppress(WebSocketDisconnect, OSError, TimeoutError):
             await send(socket, {"type": "error", "match_id": match_id, "code": exc.code, "message": str(exc)})
@@ -135,7 +138,7 @@ async def match_socket(socket: WebSocket, match_id: str):
             await send(socket, {"type": "error", "match_id": match_id, "code": "unavailable",
                                 "message": "Match updates are temporarily unavailable."})
             await socket.close(1011)
-    except (WebSocketDisconnect, OSError):
+    except (WebSocketDisconnect, OSError, asyncio.CancelledError):
         pass
     except TimeoutError:
         with suppress(WebSocketDisconnect, OSError, TimeoutError):

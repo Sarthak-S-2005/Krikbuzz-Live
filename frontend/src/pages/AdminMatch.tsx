@@ -212,7 +212,8 @@ function AdminMatchContent({ id }: { id: string }) {
   const simulatorReady = simulation !== null && !simError
   return <>
     <div className="match-links"><Link className="back-link" to="/admin">Manage matches</Link>
-      <Link className="back-link" to={`/matches/${id}`}>Public scorecard</Link></div>
+      <Link className="back-link" to={`/matches/${id}`}>Public scorecard</Link>
+      {match && <Link className="back-link" to={`/admin/matches/${id}/chat`}>Moderate chat</Link>}</div>
     {!match && !error && <p className="panel match-feedback" role="status">Loading match…</p>}
     {error && <div className="panel match-feedback"><p role="alert">{error}</p>
       <button className="button button-outline" onClick={retry}>Retry</button></div>}

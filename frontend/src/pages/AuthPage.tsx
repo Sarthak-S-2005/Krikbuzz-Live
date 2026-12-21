@@ -1,7 +1,7 @@
 import { ArrowLeft, ArrowRight, Eye, EyeOff, LoaderCircle } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { SubmitEvent } from 'react'
-import { Link, Navigate } from 'react-router-dom'
+import { Link, Navigate, useLocation } from 'react-router-dom'
 import { SessionStatus } from '../components/SessionStatus'
 import { useAuth } from '../hooks/auth-context'
 import { ApiError, authApi } from '../services/api'
@@ -14,6 +14,9 @@ const NAME_MAX = 100
 
 export function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
   const isSignup = mode === 'signup'
+  const { state } = useLocation()
+  const from = typeof state?.from === 'string' && /^\/matches\/[0-9a-f-]{36}$/i.test(state.from)
+    ? state.from : '/account'
   const { session, startSession } = useAuth()
   const [values, setValues] = useState<SignupInput>({ email: '', name: '', password: '' })
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
@@ -24,7 +27,7 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
 
   useEffect(() => () => activeRequest.current?.abort(), [])
 
-  if (session.status === 'authenticated') return <Navigate to="/account" replace />
+  if (session.status === 'authenticated') return <Navigate to={from} replace />
   if (session.status !== 'anonymous') return <SessionStatus />
 
   function update(field: keyof SignupInput, value: string) {
@@ -95,7 +98,7 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
         <h1 id="auth-title">{heading}</h1>
         <p className="auth-switch">
           {isSignup ? 'Already have an account? ' : 'New to Krikbuzz Live? '}
-          <Link to={isSignup ? '/login' : '/signup'}>{isSignup ? 'Log in' : 'Sign up'}</Link>
+          <Link to={isSignup ? '/login' : '/signup'} state={state}>{isSignup ? 'Log in' : 'Sign up'}</Link>
         </p>
         <form noValidate onSubmit={submit} aria-busy={pending} aria-labelledby="auth-title">
           <fieldset disabled={pending}>

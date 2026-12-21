@@ -64,7 +64,10 @@ function startAt(path: string) {
 }
 
 function fetchMock(handler: (url: string, init?: RequestInit) => Response | Promise<Response>) {
-  const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => handler(String(url), init))
+  const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+    if (String(url).endsWith('/chat')) return Response.json({ messages: [], cursor: '0', has_more: false })
+    return handler(String(url), init)
+  })
   vi.stubGlobal('fetch', fetcher)
   return fetcher
 }
@@ -112,7 +115,7 @@ test('renders REST scorecard, applies ordered live updates and ignores duplicate
   expect(screen.getByRole('table', { name: 'Batting' })).toBeInTheDocument()
   expect(FakeSocket.instances[0].url).toContain('since=1')
   handshake(FakeSocket.instances[0], active)
-  expect(screen.getByRole('status')).toHaveTextContent('Live updates connected')
+  expect(screen.getByText('Live updates connected')).toBeInTheDocument()
   const four = delivery(2, 4, 4)
   frame(FakeSocket.instances[0], four, updated(2, 4))
   frame(FakeSocket.instances[0], four, updated(2, 88))
@@ -128,15 +131,15 @@ test('reconnects from the last applied cursor after a gap and catches up in sequ
   const socket = FakeSocket.instances[0]
   handshake(socket, updated(2, 4))
   frame(socket, delivery(4, 2, 7), updated(4, 7))
-  expect(screen.getByRole('status')).toHaveTextContent('Reconnecting')
-  await waitFor(() => expect(FakeSocket.instances).toHaveLength(2))
-  const reconnect = FakeSocket.instances[1]
+  expect(screen.getByText('Reconnecting', { exact: false })).toBeInTheDocument()
+  await waitFor(() => expect(FakeSocket.instances.filter(socket => socket.url.includes('/ws/matches/'))).toHaveLength(2))
+  const reconnect = FakeSocket.instances.filter(socket => socket.url.includes('/ws/matches/'))[1]
   expect(reconnect.url).toContain('since=2')
   handshake(reconnect, updated(4, 7))
   expect(screen.queryByText('7/0')).toBeNull()
   frame(reconnect, delivery(3, 1, 5), undefined, true)
   frame(reconnect, delivery(4, 2, 7), updated(4, 7), true)
-  expect(screen.getByRole('status')).toHaveTextContent('Live updates connected')
+  expect(screen.getByText('Live updates connected')).toBeInTheDocument()
   expect(screen.getAllByText('7/0').length).toBeGreaterThan(0)
   const items = within(screen.getByRole('list', { name: 'Ball-by-ball timeline' })).getAllByRole('listitem')
   expect(items.map(row => row.getAttribute('data-sequence'))).toEqual(['4', '3', '2'])

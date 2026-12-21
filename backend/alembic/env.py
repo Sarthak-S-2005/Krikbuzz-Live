@@ -2,7 +2,7 @@ from alembic import context
 
 from app.core.config import DatabaseSettings
 from app.core.database import Base, database_engine
-from app.models import cricket  # Register cricket tables with Base.metadata.
+from app.models import cricket, engagement  # Register tables with Base.metadata.
 from app.models.user import User  # Register the model with Base.metadata.
 
 config = context.config

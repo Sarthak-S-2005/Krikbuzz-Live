@@ -52,3 +52,11 @@ def require_admin(user: CurrentUser) -> User:
     if user.role != Role.ADMIN:
         raise ApiError(status.HTTP_403_FORBIDDEN, "forbidden", "Administrator access is required.")
     return user
+
+def require_fan(user: CurrentUser) -> User:
+    if user.role != Role.FAN:
+        raise ApiError(status.HTTP_403_FORBIDDEN, "forbidden", "Fan access is required.")
+    return user
+
+
+FanUser = Annotated[User, Depends(require_fan)]

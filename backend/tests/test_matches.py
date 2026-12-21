@@ -433,14 +433,20 @@ def test_migration_downgrade_upgrade_in_rolled_back_transaction(db_client):
             "krikbuzz_live_test", "krikbuzz_app",
         )
         users = connection.scalar(select(func.count()).select_from(User))
+        cricket_tables = {"match_events", "innings", "players", "teams", "matches"}
+        engagement_tables = {"predictions", "chat_messages", "chat_moderation"}
         config = Config(Path(__file__).resolve().parents[1] / "alembic.ini")
         config.attributes["connection"] = connection
-        assert connection.scalar(text("select version_num from alembic_version")) == "0002"
+        assert connection.scalar(text("select version_num from alembic_version")) == "0003"
+        assert engagement_tables <= set(inspect(connection).get_table_names())
+        command.downgrade(config, "0002")
+        assert set(inspect(connection).get_table_names()) == cricket_tables | {"users", "alembic_version"}
+        assert connection.scalar(select(func.count()).select_from(User)) == users
         command.downgrade(config, "0001")
         assert set(inspect(connection).get_table_names()) == {"users", "alembic_version"}
         assert connection.scalar(select(func.count()).select_from(User)) == users
         command.upgrade(config, "head")
-        assert {"match_events", "innings", "players", "teams", "matches"} <= set(inspect(connection).get_table_names())
+        assert cricket_tables | engagement_tables <= set(inspect(connection).get_table_names())
         assert connection.scalar(select(func.count()).select_from(User)) == users
         command.check(config)
         connection.rollback()

@@ -1,0 +1,46 @@
+.engagement-panel { display: grid; gap: 0.65rem; min-width: 0; }
+.engagement-panel a { color: var(--color-accent); text-decoration: underline; text-underline-offset: 3px; }
+.engagement-panel .back-link { justify-self: start; }
+.engagement-heading { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; }
+.engagement-heading h2 { margin: 0; }
+.prediction-choices { display: grid; gap: 0.35rem; margin-bottom: 0.85rem; }
+.prediction-choices legend { margin-bottom: 0.35rem; font-weight: 650; }
+.prediction-choice { display: flex; align-items: center; gap: 0.6rem; padding: 0.55rem 0.7rem; border: 1px solid var(--stroke); border-radius: 0.45rem; }
+.prediction-choice:has(input:checked) { border-color: var(--color-accent); background: var(--surface-raised); }
+.prediction-choice input { accent-color: var(--color-accent); flex: 0 0 auto; }
+.prediction-status { text-transform: capitalize; }
+.chat-scroll { max-height: 19rem; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; overflow-anchor: none; }
+.chat-scroll:not(:has(li)) { display: none; }
+.chat-messages, .engagement-list { list-style: none; margin: 0; padding: 0; }
+.chat-messages li, .engagement-list li { border-bottom: 1px solid var(--stroke); padding: 0.65rem 0.35rem; }
+.chat-messages li:last-child, .engagement-list li:last-child { border-bottom: 0; }
+.chat-messages time { color: var(--muted); font-size: 0.78rem; }
+.chat-messages p, .chat-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-composer { display: grid; gap: 0.6rem; min-width: 0; }
+.chat-composer textarea { resize: vertical; width: 100%; }
+.chat-sent { color: var(--color-accent); font-size: 0.85rem; }
+.engagement-pagination, .moderation-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.55rem; }
+.engagement-list .moderation-controls { margin-top: 0.45rem; }
+.account-engagement > .account-panel { margin: 0 auto 1rem; }
+.standings-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.standings-table :is(th, td) { padding: 0.65rem 0.4rem; border-bottom: 1px solid var(--stroke); text-align: right; }
+.standings-table :is(th:first-child, th:nth-child(2), td:first-child) { text-align: left; }
+.standings-table thead { color: var(--muted); }
+.standings-table tbody strong { color: var(--color-accent); }
+.nav-leaderboard[aria-current="page"] { color: var(--color-accent); }
+
+@media (max-width: 640px) {
+  .standings-table thead {
+    position: absolute; inline-size: 1px; block-size: 1px; padding: 0; overflow: hidden; clip-path: inset(50%);
+  }
+  .standings-table tbody { display: grid; gap: 0.6rem; }
+  .standings-table tr {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding: 0.35rem; border: 1px solid var(--stroke); border-radius: 0.55rem;
+  }
+  .standings-table tr > :is(th, td) { border: 0; text-align: left; }
+  .standings-table th[scope="row"] { grid-column: span 2; }
+  .standings-table :is(th, td)::before {
+    content: attr(data-label); display: block; color: var(--muted); font-size: 0.75rem; font-weight: 500;
+  }
+}

@@ -64,13 +64,14 @@ venv\Scripts\python.exe -c "from getpass import getpass, GetPassWarning; from pa
 | `JWT_TTL_MINUTES` | Access token lifetime, 60 minutes by default. |
 | `CORS_ORIGINS` | JSON array of permitted HTTP(S) origins. Use `[]` for a same-origin setup. |
 
-Apply the app database migration and confirm that its revision is current. Revision `0002` adds the cricket tables after `0001`. It preserves the existing `users` table. The final command checks the configured test database and role.
+Apply the app database migration and confirm that its revision is current. Revision `0002` adds the cricket tables after `0001`. Revision `0003` adds the fan engagement tables. Both upgrades preserve existing data. The first command checks the configured test database and role. Validate the isolated downgrade and re-upgrade before applying the forward migration to the application database.
 
 ```cmd
+venv\Scripts\python.exe -c "from dotenv import dotenv_values; from psycopg import connect; url=dotenv_values('.env')['TEST_DATABASE_URL'].replace('postgresql+psycopg://','postgresql://',1); db=connect(url,connect_timeout=5); assert db.execute('SELECT current_database(), current_user').fetchone()==('krikbuzz_live_test','krikbuzz_app'); db.close(); print('krikbuzz_live_test connection OK')"
+venv\Scripts\python.exe -m pytest -c backend\pytest.ini backend\tests\test_matches.py -q -k migration_downgrade_upgrade
 venv\Scripts\python.exe -m alembic -c backend\alembic.ini upgrade head
 venv\Scripts\python.exe -m alembic -c backend\alembic.ini current --check-heads
 venv\Scripts\python.exe -m alembic -c backend\alembic.ini check
-venv\Scripts\python.exe -c "from dotenv import dotenv_values; from psycopg import connect; url=dotenv_values('.env')['TEST_DATABASE_URL'].replace('postgresql+psycopg://','postgresql://',1); db=connect(url,connect_timeout=5); assert db.execute('SELECT current_database(), current_user').fetchone()==('krikbuzz_live_test','krikbuzz_app'); db.close(); print('krikbuzz_live_test connection OK')"
 ```
 
 ### Run the app
@@ -104,7 +105,7 @@ popd
 ## Score a match
 
 1. Log in as an administrator and open **Manage matches**. Add teams with unique 2–6 character codes and 2–11 players in batting order, or use the demo lineups below.
-2. Select two teams, a venue, a scheduled start in your local time, a format and an overs limit. Mark synthetic fixtures **Simulated**. A scheduled start is informational and the administrator starts play.
+2. Select two teams, a venue, a scheduled start in your local time, a format and an overs limit. Mark synthetic fixtures **Simulated**. The administrator starts play. The scheduled time also serves as an upper bound on the fan prediction deadline.
 3. Open the match, choose the toss winner and decision, and select **Start match**. To score manually, select the bowler, runs, extras and any dismissal, then select **Record delivery**. For a run-out, choose the dismissed batter and record crossing on the incomplete run where applicable.
 4. At the first innings break select **Start second innings**. The second innings completes automatically when the chasing side reaches the target, is all out or runs out of overs. The public scorecard shows the winner and margin or a tie.
 5. To run a synthetic match, choose the delivery interval in seconds and optionally enter a random seed, then select **Start simulator**. **Pause** waits for an in-flight delivery to finish, **Resume** continues the same random sequence, and **Stop** ends the task without changing the recorded score. Starting again uses the current innings and the newly selected seed. The simulator advances the innings and stops after the result. Any match scored by the simulator is marked **Simulated**.
@@ -115,7 +116,7 @@ From CMD at the repository root, apply the forward migration if needed, then run
 
 ```cmd
 pushd backend
-..envScriptspython.exe -m app.demo
+..\venv\Scripts\python.exe -m app.demo
 popd
 ```
 
@@ -177,8 +178,8 @@ Sequences are contiguous per match across match-start, innings-start and deliver
 ## Testing
 
 ```cmd
-venvScriptspython.exe -m pip check
-venvScriptspython.exe -m pytest -c backendpytest.ini backend	ests -q
+venv\Scripts\python.exe -m pip check
+venv\Scripts\python.exe -m pytest -c backend\pytest.ini backend\tests -q
 npm --prefix frontend test
 npm --prefix frontend run typecheck
 npm --prefix frontend run build
@@ -189,3 +190,72 @@ The backend suite runs scoring, authentication, PostgreSQL, authorization, WebSo
 ## Deployment
 
 Serve the Vite build from the same HTTPS origin as the API, with an SPA fallback for frontend routes and WebSocket upgrade forwarding for `/ws`. Use one Uvicorn worker with `wsproto` for this architecture. Notifications and simulator ownership are in-process. The database restores committed scores and missed history after restart, while the administrator explicitly starts a new simulator task. Scaling simulator ownership and immediate notifications across processes is outside this batch.
+
+## Batch 3 fan engagement
+
+### Predictions and rankings
+
+Upcoming predictions list scheduled fixtures whose start time is still in the future. Fans can save or change one team pick per fixture from the match detail page. The deadline is the earlier of scheduled start and actual play. The published schedule still leaves the administrator in control of starting the cricket match. Actual start comes from the first committed match event.
+
+Revision `0003` adds `predictions`, `chat_messages` and `chat_moderation`. It leaves the existing account and cricket tables in place. Predictions use a composite primary key on match and fan, with a team foreign key and an index for the fan's history. The API checks team membership and tests the PostgreSQL clock after taking the same exclusive match-row lock used by match start and scoring. A repeat save of the same pick preserves its timestamps.
+
+The final delivery settles each still-unsettled pick in the scoring transaction, using the winner already declared by the engine. The same path runs for manual deliveries and the simulator. A settlement has a timestamp and an outcome. Correct picks are worth 10 recreational points. Incorrect and void picks are worth zero. A tie or completed match with no winner voids the picks. Points are derived from stored outcomes, so scoring retries and repeated settlement cannot duplicate them. If settlement fails, PostgreSQL rolls back both the final score and the outcomes, and the final scoring request can be retried. The internal settlement function can also be rerun safely for an exceptionally unsettled completed match while holding its match-row lock.
+
+The leaderboard ranks fans with at least one settled prediction by points descending, incorrect count ascending, then user UUID ascending. Voids count toward settled predictions. Accuracy uses only correct and incorrect picks, and displays a dash when both counts are zero. Fans without settlements see unranked zero totals in **My account** and on **Leaderboard**. Public rankings contain display names and prediction statistics. Upcoming fixtures, rankings and personal history return 20 rows per page.
+
+### Match chat and moderation
+
+Each match owns a public chat history and a separate read-only stream. A fan writes through the authenticated REST endpoint. The server takes the sender from the existing authenticated account and generates the timestamp. Messages contain 1–500 Unicode characters after trimming. React renders the body as plain text. The server rejects empty or invalid text, limits each fan to five accepted messages per room in any rolling ten seconds and rejects repeated identical text in that window. A client-generated submission UUID is unique per fan and room. Reusing it with the same text returns the same message ID, including removal status.
+
+A PostgreSQL transaction lock scoped to the room serializes message and moderation writes independently of scoring. These writes share a sequence and wake chat subscribers after commit. Sequence values are decimal strings to preserve precision in JavaScript. Values increase within a room and may have gaps. The first history response contains up to 40 visible messages in ascending order and the room cursor from the same database read. Use `before` for earlier history.
+
+Connect to `/ws/chat/{id}?since={cursor}` from the frontend origin. The browser reconnects with exponential backoff and the last applied cursor. The server replays committed changes after that cursor in pages of 100. If the cursor is omitted, the connection starts at the current head. Idle sockets receive heartbeats and periodically check PostgreSQL for committed changes. Connections accept the same origin or an explicit `CORS_ORIGINS` entry. The socket carries no credentials and closes if a client attempts to send an application frame. Prediction, message and moderator writes use the normal bearer-token checks, including expiration. The score stream keeps its existing endpoint and protocol.
+
+| Chat frame | Meaning |
+| --- | --- |
+| `ready` | The subscription is ready at the requested or current cursor. |
+| `message` | An ordered update containing the message ID, display name, body and creation time. |
+| `removed` | A tombstone identifying the message to discard. Replay substitutes a tombstone for any original message already removed when the page is read. |
+| `restriction` | A generic room change. Each authenticated fan refreshes their own mute status over REST. |
+| `heartbeat` | The connection is idle and healthy. |
+| `error` | A match, cursor or protocol error. The socket closes after sending the error. |
+
+Administrators open **Moderate chat** from a match in **Manage matches**. Select a posted message to remove it or mute its author for 1–1,440 minutes. Muting and unmuting require a reason, as does removal. The admin view shows message and restriction status, and its log records the moderator, target, reason and time. The moderation table doubles as the audit log and source of room restrictions. The latest mute or unmute determines permission to post, and a unique removal record hides each message from public reads. Original content is retained for authorized review. A live frame already in transit may reach a client before its ordered removal arrives. History and subsequent replay read current visibility from PostgreSQL.
+
+| HTTP operation | Access |
+| --- | --- |
+| `GET /api/predictions/upcoming`, `GET /api/leaderboard` | Public |
+| `GET` or `POST /api/matches/{id}/prediction`, `GET /api/predictions/history`, `GET /api/leaderboard/me` | Fan |
+| `GET /api/matches/{id}/chat` | Public |
+| `POST /api/matches/{id}/chat`, `GET /api/matches/{id}/chat/me` | Fan |
+| `GET /api/admin/matches/{id}/chat` and `/chat/actions` | Administrator |
+| `POST /api/admin/matches/{id}/chat/messages/{message_id}/remove`, `POST /api/admin/matches/{id}/chat/fans/{fan_id}` | Administrator |
+
+### Local checks and walkthrough
+
+From Windows CMD at the repository root, run the test suite and verify the migration before applying it to the app database. The PostgreSQL tests only accept the configured `krikbuzz_live_test` database with the `krikbuzz_app` role. The downgrade and re-upgrade checks run in a rolled-back test transaction.
+
+```cmd
+venv\Scripts\python.exe -m pytest -c backend\pytest.ini backend\tests -q
+venv\Scripts\python.exe -m pip check
+npm --prefix frontend test
+npm --prefix frontend run typecheck
+npm --prefix frontend run build
+venv\Scripts\python.exe -m alembic -c backend\alembic.ini upgrade head
+venv\Scripts\python.exe -m alembic -c backend\alembic.ini current --check-heads
+venv\Scripts\python.exe -m alembic -c backend\alembic.ini check
+```
+
+Run the API and Vite in separate windows as shown in **Run the app**. Use an isolated database and synthetic accounts for acceptance.
+
+1. In **Manage matches**, schedule a new short simulated fixture using existing lineups and a start time in the future. An existing demo fixture whose start has passed is suitable for score and chat viewing. Keep its record intact and use a new fixture to exercise prediction entry.
+2. Use two separate fan sessions. Pick opposite teams, change one pick and restore it, then start the fixture in the administrator session. Both fans should see locked picks.
+3. Exchange chat messages while recording a delivery. Disconnect one fan, send two messages from the other and reconnect. Verify chronological replay with one copy of each message and continued score updates.
+4. Remove a message and verify it disappears in both fan sessions and after refresh. Mute and unmute its author and verify the composer and posting permissions. Check the moderation log.
+5. Complete the fixture through manual scoring or the simulator. Verify the winner, prediction history and leaderboard totals. Refresh the match and repeat the checks at 360 px.
+
+For local latency measurements, record a monotonic timestamp immediately before each authenticated HTTP submission and again when a separate chat subscription receives the matching persisted frame. Report sample count, median, nearest-rank p95 and maximum. Space samples within the configured rate limit and describe the client and network used.
+
+### Current limitations
+
+Chat and scoring follow the documented single-worker setup. Each process can catch up from PostgreSQL, while immediate wake-ups and simulator ownership are in-process. Chat history and moderator audit records have no automatic retention policy. Rate limiting is per fan and match. Public connections and request volume have no application-level global quota. Production sizing and multi-worker capacity require separate load validation. Guest viewing is public, and moderation can hide messages from future reads while an already delivered copy remains with its recipient. The moderation UI selects fans from their message history. The cricket engine's existing result and correction limits continue to apply.

@@ -11,7 +11,10 @@ export function AppLayout() {
   const previousPath = useRef(pathname)
 
   useEffect(() => {
-    const titles: Record<string, string> = { '/login': 'Log in', '/signup': 'Sign up', '/account': 'My account' }
+    const titles: Record<string, string> = {
+      '/login': 'Log in', '/signup': 'Sign up', '/account': 'My account',
+      '/leaderboard': 'Leaderboard', '/predictions/upcoming': 'Upcoming predictions',
+    }
     document.title = titles[pathname] ? `${titles[pathname]} | Krikbuzz Live` : 'Krikbuzz Live | Match Centre'
 
     if (previousPath.current !== pathname) {
@@ -38,6 +41,7 @@ export function AppLayout() {
           </Link>
           <nav className="site-nav" aria-label="Main navigation">
             <NavLink className="nav-match" to="/" end>Match centre</NavLink>
+            <NavLink className="button button-quiet nav-leaderboard" to="/leaderboard">Leaderboard</NavLink>
             {session.status === 'authenticated' && (
               <>
                 {session.user.role === 'admin' && <NavLink className="button button-quiet" to="/admin">Manage matches</NavLink>}

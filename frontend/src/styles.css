@@ -147,7 +147,7 @@ button:not(:disabled) { cursor: pointer; }
 .auth-panel fieldset { display: grid; gap: 1rem; min-width: 0; }
 .form-field { display: grid; min-width: 0; gap: 0.35rem; }
 .form-field label { font-size: 0.875rem; font-weight: 650; }
-.form-field input {
+.form-field input, .form-field textarea {
   width: 100%;
   min-height: 2.85rem;
   padding: 0.55rem 0.75rem;

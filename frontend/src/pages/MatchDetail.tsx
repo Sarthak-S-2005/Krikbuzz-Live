@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { extraLabels, MatchFlags, matchTime, notation, playerName, resultText, TeamCode, teamFor } from '../components/Cricket'
 import { useLiveMatch } from '../hooks/useLiveMatch'
+import { MatchChat } from '../components/MatchChat'
+import { PredictionPanel } from '../components/PredictionPanel'
 import { cricketApi, errorMessage } from '../services/cricket'
 import type { Innings, Match, MatchEvent } from '../types/cricket'
 
@@ -174,6 +176,8 @@ function MatchDetailContent({ id }: { id: string }) {
         </div>
         <div>
           {[...match.innings].reverse().map(item => <Scorecard match={match} innings={item} key={item.number} />)}
+          <PredictionPanel match={match} />
+          <MatchChat match={id} />
         </div>
       </div>
     </>}
