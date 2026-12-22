@@ -69,7 +69,7 @@ def test_headers_rate_limit_failover_and_status():
     assert len(seen) == 2
 
 
-@pytest.mark.parametrize("failure", ["timeout", "server", "invalid", "range", "oversize"])
+@pytest.mark.parametrize("failure", ["timeout", "server", "invalid", "invalid_parts", "range", "oversize"])
 def test_remote_failures_fall_back_with_bounded_attempts(failure):
     calls = []
 
@@ -81,6 +81,8 @@ def test_remote_failures_fall_back_with_bounded_attempts(failure):
             return httpx.Response(503)
         elif failure == "invalid":
             return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": '{"index":"1"}'}]}}]})
+        elif failure == "invalid_parts":
+            return httpx.Response(200, json={"candidates": [{"content": {"parts": [4]}}]})
         elif failure == "range":
             return completion(index=9)
         return httpx.Response(200, content=b"x" * 34_000)

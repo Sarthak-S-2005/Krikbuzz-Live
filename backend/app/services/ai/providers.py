@@ -69,6 +69,8 @@ class Gemini:
 
     def extract(self, body):
         parts = body["candidates"][0]["content"]["parts"]
+        if not isinstance(parts, list) or any(not isinstance(part, dict) for part in parts):
+            raise ValueError("Invalid content parts.")
         return "".join(part.get("text", "") for part in parts if not part.get("thought"))
 
 

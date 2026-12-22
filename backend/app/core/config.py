@@ -1,8 +1,9 @@
 from pathlib import Path
-from typing import Annotated
+import re
+from typing import Annotated, Literal, Self
 from urllib.parse import urlsplit
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
@@ -31,6 +32,8 @@ class DatabaseSettings(BaseSettings):
 
 
 class Settings(DatabaseSettings):
+    app_env: Literal["development", "production"] = "development"
+    public_origin: str | None = None
     jwt_secret: Annotated[SecretStr, Field(min_length=43)]
     jwt_ttl_minutes: Annotated[int, Field(ge=1, le=1440)] = 60
     cors_origins: list[str] = []
@@ -51,3 +54,26 @@ class Settings(DatabaseSettings):
                 raise ValueError("CORS_ORIGINS must contain explicit HTTP(S) origins without paths.")
             _ = parts.port  # Validate any supplied port.
         return origins
+
+    @model_validator(mode="after")
+    def require_production_settings(self) -> Self:
+        if self.app_env != "production":
+            return self
+        origin = urlsplit(self.public_origin or "")
+        if (
+            origin.scheme != "https"
+            or not origin.hostname
+            or not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?", origin.hostname)
+            or origin.port == 443
+            or self.public_origin != f"https://{origin.hostname}" + (f":{origin.port}" if origin.port else "")
+        ):
+            raise ValueError("Set PUBLIC_ORIGIN to the canonical HTTPS origin, without a path or default port.")
+        if any(not value.startswith("https://") for value in self.cors_origins):
+            raise ValueError("Production CORS_ORIGINS must use HTTPS.")
+        secret = self.jwt_secret.get_secret_value()
+        if not re.fullmatch(r"[A-Za-z0-9_-]{43,256}", secret) or len(set(secret)) < 16:
+            raise ValueError("Generate a production JWT_SECRET with secrets.token_urlsafe(48).")
+        url = make_url(self.database_url.get_secret_value())
+        if not url.host or not url.username or not url.password or url.password == "REPLACE_ME":
+            raise ValueError("Production DATABASE_URL requires an explicit host and database credentials.")
+        return self

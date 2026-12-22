@@ -1,0 +1,109 @@
+x-backend: &backend
+  image: krikbuzz-backend:local
+  build: ./backend
+  security_opt:
+    - no-new-privileges:true
+
+x-database-url: &database_url postgresql+psycopg://krikbuzz_app:${APP_DB_PASSWORD:?Generate APP_DB_PASSWORD}@db:5432/krikbuzz_live
+
+x-api-env: &api_env
+  APP_ENV: production
+  PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?Set PUBLIC_ORIGIN in .env.production}
+  DATABASE_URL: *database_url
+  JWT_SECRET: ${JWT_SECRET:?Generate JWT_SECRET}
+  JWT_TTL_MINUTES: ${JWT_TTL_MINUTES:-60}
+  CORS_ORIGINS: ${CORS_ORIGINS:-[]}
+  AI_PROVIDERS: ${AI_PROVIDERS:-local}
+  GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+  GEMINI_MODEL: ${GEMINI_MODEL:-}
+  GROQ_API_KEY: ${GROQ_API_KEY:-}
+  GROQ_MODEL: ${GROQ_MODEL:-}
+  AI_EXTERNAL_MODERATION: ${AI_EXTERNAL_MODERATION:-false}
+  AI_TIMEOUT_SECONDS: ${AI_TIMEOUT_SECONDS:-2.5}
+  AI_REQUESTS_PER_MINUTE: ${AI_REQUESTS_PER_MINUTE:-12}
+  AI_CONCURRENCY: ${AI_CONCURRENCY:-2}
+
+services:
+  db:
+    image: postgres:18-bookworm
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Generate POSTGRES_PASSWORD}
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Generate APP_DB_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql
+      - ./deploy/init-database.sql:/docker-entrypoint-initdb.d/10-krikbuzz.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "PGPASSWORD=\"$$APP_DB_PASSWORD\" psql -X -h 127.0.0.1 -U krikbuzz_app -d krikbuzz_live -Atqc 'SELECT 1'"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+    restart: unless-stopped
+    stop_grace_period: 30s
+    networks: [data]
+
+  migrate:
+    <<: *backend
+    environment:
+      DATABASE_URL: *database_url
+    command: ["python", "-m", "alembic", "upgrade", "head"]
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [data]
+
+  api:
+    <<: *backend
+    environment:
+      <<: *api_env
+      FORWARDED_ALLOW_IPS: ${EDGE_PROXY_IP:-172.30.84.2}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import os, urllib.parse, urllib.request;
+          host = urllib.parse.urlsplit(os.environ['PUBLIC_ORIGIN']).netloc;
+          request = urllib.request.Request('http://127.0.0.1:8000/api/ready', headers={'Host': host});
+          urllib.request.urlopen(request, timeout=4).close()
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    restart: unless-stopped
+    stop_grace_period: 25s
+    networks: [edge, data]
+
+  web:
+    build: ./frontend
+    environment:
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?Set PUBLIC_ORIGIN in .env.production}
+    ports:
+      - "${WEB_BIND:-127.0.0.1}:80:80"
+      - "${WEB_BIND:-127.0.0.1}:443:443"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      edge:
+        ipv4_address: ${EDGE_PROXY_IP:-172.30.84.2}
+
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: ${EDGE_SUBNET:-172.30.84.0/24}
+  data:
+
+volumes:
+  postgres_data:
+  caddy_data:
+  caddy_config:

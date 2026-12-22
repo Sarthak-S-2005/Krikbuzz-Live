@@ -1,0 +1,6 @@
+\set ON_ERROR_STOP on
+\getenv app_password APP_DB_PASSWORD
+CREATE ROLE krikbuzz_app WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD :'app_password';
+\unset app_password
+CREATE DATABASE krikbuzz_live OWNER krikbuzz_app;
+REVOKE CONNECT ON DATABASE krikbuzz_live FROM PUBLIC;

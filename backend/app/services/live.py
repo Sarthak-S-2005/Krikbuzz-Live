@@ -99,8 +99,8 @@ async def stream(socket: WebSocket, match_id: UUID, cursor: int | None):
 
 
 async def watch_disconnect(socket: WebSocket):
-    while (await socket.receive())["type"] != "websocket.disconnect":
-        pass
+    if (await socket.receive())["type"] != "websocket.disconnect":
+        raise CricketError("The score stream is read-only.", code="read_only", status=422)
 
 
 @router.websocket("/ws/matches/{match_id}")

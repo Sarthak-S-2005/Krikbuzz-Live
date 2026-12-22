@@ -1,17 +1,20 @@
 # Krikbuzz Live
 
-Krikbuzz Live is a cricket match centre for AccioJob’s Round 2 Full Stack Developer challenge. The match centre shows scheduled matches, scorecards and ball-by-ball updates. Administrators can score fixtures manually or run a local simulator.
+Krikbuzz Live is a cricket match centre built for AccioJob’s Round 2 Full Stack Developer challenge. It gives spectators a common scorecard and ball-by-ball feed while giving match administrators a way to publish scores, run synthetic demonstrations and moderate fan chat. The project combines a repeatable cricket scoring engine, persisted match history and a same-origin web interface.
+
+Guests can discover fixtures, filter by schedule and format, and read scores, chat, analytics and commentary. Registered fans can save matches, make predictions before play, view results and rankings, participate in chat and ask match questions. Administrators manage teams and fixtures, score deliveries, control the simulator and review moderation recommendations.
 
 - `backend/app/` contains the FastAPI routes, authentication, PostgreSQL models, cricket engine, WebSocket stream and admin CLI. It uses Python 3.13, SQLAlchemy, Psycopg, Pydantic Settings, PyJWT and Argon2.
 - `backend/alembic/` contains the PostgreSQL migrations. `backend/tests/` contains the Pytest suite.
 - `frontend/` is the React and TypeScript client, built with Vite, Tailwind, Lucide and React Router. Frontend tests use Vitest and Testing Library.
+- `compose.yaml` starts Caddy, FastAPI, a migration job and PostgreSQL. `deploy/` contains the PostgreSQL initialization for new volumes.
 
 ## Local setup
 
-Run these commands from Windows CMD at the repository root. The Batch 1 workspace already has the virtual environment and dependencies installed.
+Run these commands from Windows CMD at the repository root with Python 3.13, Node.js 24 or newer and PostgreSQL available.
 
 ```cmd
-"C:\Users\SMART\AppData\Local\Programs\Python\Python313\python.exe" -m venv venv
+py -3.13 -m venv venv
 venv\Scripts\python.exe -m pip install -r backend\requirements.txt
 npm --prefix frontend ci
 ```
@@ -58,6 +61,7 @@ venv\Scripts\python.exe -c "from getpass import getpass, GetPassWarning; from pa
 
 | Variable | Purpose |
 | --- | --- |
+| `APP_ENV` | Defaults to `development`. The Compose backend uses `production`. |
 | `DATABASE_URL` | `postgresql+psycopg://krikbuzz_app:<password>@localhost:5432/krikbuzz_live` |
 | `TEST_DATABASE_URL` | Same format with database `krikbuzz_live_test`. Leave blank to skip database integration tests. |
 | `JWT_SECRET` | Random signing secret. The setup command generates it locally. |
@@ -90,7 +94,7 @@ npm --prefix frontend run dev
 start "" http://localhost:5173
 ```
 
-Vite forwards `/api` and upgrades `/ws` connections to FastAPI at `http://127.0.0.1:8000`. The liveness endpoint `GET /api/health` returns `{"status":"ok"}`. Signup, login and session restoration use `/api/auth/signup`, `/api/auth/login` and `/api/auth/me`.
+Vite forwards `/api` and upgrades `/ws` connections to FastAPI at `http://127.0.0.1:8000`. The liveness endpoint `GET /api/health` returns `{"status":"ok"}`. The readiness endpoint `GET /api/ready` checks database connectivity, the Alembic head and the AI worker, and returns HTTP 503 when unavailable. Signup, login and session restoration use `/api/auth/signup`, `/api/auth/login` and `/api/auth/me`.
 
 ### Create an administrator
 
@@ -175,10 +179,20 @@ Sequences are contiguous per match across match-start, innings-start and deliver
 - Batch 1 account creation, session restoration and login retain the existing Argon2id and JWT flows. The authenticated user and role are fetched from PostgreSQL on protected requests. Every admin route uses `require_admin`. The frontend role guard keeps management screens out of the fan workflow.
 - For the walkthrough, follow a manual delivery from the administrator form to the match-row lock, committed event and innings update, then through two browser clients. Finish by pulling the event history and comparing it with the scorecard.
 
+| Migration | Data |
+| --- | --- |
+| `0001` | Users, normalized unique emails and roles |
+| `0002` | Teams, players, matches, innings and sequenced match events |
+| `0003` | Predictions, chat messages and moderation actions |
+| `0004` | Durable commentary, summary and advisory moderation work |
+| `0005` | Per-account match favorites |
+
 ## Testing
 
 ```cmd
 venv\Scripts\python.exe -m pip check
+npm --prefix frontend ls --all
+npm --prefix frontend audit
 venv\Scripts\python.exe -m pytest -c backend\pytest.ini backend\tests -q
 npm --prefix frontend test
 npm --prefix frontend run typecheck
@@ -189,7 +203,86 @@ The backend suite runs scoring, authentication, PostgreSQL, authorization, WebSo
 
 ## Deployment
 
-Serve the Vite build from the same HTTPS origin as the API, with an SPA fallback for frontend routes and WebSocket upgrade forwarding for `/ws`. Use one Uvicorn worker with `wsproto` for this architecture. Notifications and simulator ownership are in-process. The database restores committed scores and missed history after restart, while the administrator explicitly starts a new simulator task. Scaling simulator ownership and immediate notifications across processes is outside this batch.
+Docker Compose builds the Vite frontend with `npm ci` and serves the static files through Caddy. Caddy terminates TLS, serves the SPA and forwards `/api` and `/ws` on the same origin. FastAPI runs as a non-root container user with one Uvicorn worker using `wsproto`. The only published ports belong to Caddy. The API trusts forwarded headers from Caddy's configured network address. PostgreSQL 18 data and Caddy's TLS data are in named volumes. The PostgreSQL bootstrap creates a dedicated application database and a role without server-wide administrative privileges.
+
+### Start a local deployment
+
+Install Docker Engine or Docker Desktop with the Compose plugin and confirm ports 80 and 443 are free. From Windows CMD at the repository root, generate the ignored settings file. The command refuses to overwrite an existing file. On Linux, use `python3` in place of `venv\Scripts\python.exe`.
+
+```cmd
+venv\Scripts\python.exe -c "from pathlib import Path; from secrets import token_urlsafe; lines=Path('.env.production.example').read_text(encoding='utf-8').splitlines(); keys={'POSTGRES_PASSWORD','APP_DB_PASSWORD','JWT_SECRET'}; Path('.env.production').open('x',encoding='utf-8').write('\n'.join(line+token_urlsafe(48) if line.partition('=')[0] in keys else line for line in lines)+'\n')"
+docker compose --env-file .env.production config --quiet
+docker compose --env-file .env.production up -d --build
+docker compose --env-file .env.production ps -a
+docker compose --env-file .env.production logs migrate
+```
+
+The startup order is PostgreSQL health, successful `alembic upgrade head`, API readiness and then Caddy. The local sample uses `https://localhost` and binds the published ports to loopback. Caddy issues a certificate from its local CA. Pass the public CA certificate to curl and add it to your local user's trust store if you want to use the browser. Keep Caddy's CA private key in its TLS volume.
+
+```cmd
+docker compose --env-file .env.production cp web:/data/caddy/pki/authorities/local/root.crt krikbuzz-local-ca.crt
+curl.exe --cacert krikbuzz-local-ca.crt https://localhost/api/health
+curl.exe --cacert krikbuzz-local-ca.crt https://localhost/api/ready
+certutil -user -addstore Root krikbuzz-local-ca.crt
+start "" https://localhost
+```
+
+For an authorized public deployment, set `PUBLIC_ORIGIN` to the canonical `https://` domain without a trailing slash, bind `WEB_BIND` to the intended host interface and make TCP ports 80 and 443 reachable. Point DNS at the host so Caddy can provision and renew a certificate. Use the canonical hostname in links and health checks. Keep `CORS_ORIGINS=[]` for the same-origin deployment. If the Docker subnet conflicts with an existing network, set `EDGE_SUBNET` and an `EDGE_PROXY_IP` inside it together. The baseline assumes Caddy faces clients directly. An additional proxy or CDN requires an explicit trusted-proxy configuration at Caddy. [Caddy automatic HTTPS](https://caddyserver.com/docs/automatic-https)
+
+Keep the three generated secrets independent. Use a URL-safe `APP_DB_PASSWORD` because Compose builds the connection URL from it. The database initialization script runs on a fresh volume. Updating the environment file alone leaves existing PostgreSQL passwords in place. Rotate them through PostgreSQL and the deployment configuration together. A JWT secret change invalidates outstanding tokens.
+
+### Administrator, demo and upgrades
+
+```cmd
+docker compose --env-file .env.production exec api python -m app.admin --email admin@example.com --name "Match Administrator"
+docker compose --env-file .env.production exec api python -m app.demo
+docker compose --env-file .env.production exec api python -m alembic current --check-heads
+docker compose --env-file .env.production exec api python -m alembic check
+```
+
+The administrator command prompts twice for a hidden password and refuses an existing email address. The demo seed is optional and creates a reusable simulated fixture. To also demonstrate fan predictions, schedule a new match with those teams and a future start time.
+
+Back up before an upgrade. In the deployment project, stop entry traffic and the single API worker, build the release, run the forward migration explicitly and start the stack.
+
+```cmd
+docker compose --env-file .env.production stop web api
+docker compose --env-file .env.production build
+docker compose --env-file .env.production run --rm migrate
+docker compose --env-file .env.production up -d
+docker compose --env-file .env.production ps -a
+```
+
+Check the migration exit status and API readiness before returning traffic. `docker compose down` keeps the named volumes. Removing those volumes deletes the database and local TLS materials.
+
+### Back up and restore PostgreSQL
+
+From Windows CMD, use a fresh filename for each custom-format backup. Keep an encrypted copy with limited access. Restores preserve data and schema from the archive, including the Alembic revision. PostgreSQL role passwords and Caddy's local CA belong to the deployment configuration and TLS volume.
+
+```cmd
+if not exist backups mkdir backups
+docker compose --env-file .env.production exec -T db sh -c "PGPASSWORD=$APP_DB_PASSWORD exec pg_dump -h 127.0.0.1 -U krikbuzz_app -d krikbuzz_live -Fc --no-owner --no-privileges" > backups\krikbuzz-live.dump
+docker compose --env-file .env.production exec -T db pg_restore --list < backups\krikbuzz-live.dump
+```
+
+Restore first into a fresh Compose project and an empty `krikbuzz_live` database. Choose an unused project name, confirm its volume is new, and leave its web service stopped while checking the data. The following commands use `krikbuzz-restore` as the recovery project.
+
+```cmd
+docker compose --env-file .env.production -p krikbuzz-restore up -d --wait db
+docker compose --env-file .env.production -p krikbuzz-restore exec -T db sh -c "PGPASSWORD=$APP_DB_PASSWORD exec pg_restore --exit-on-error --single-transaction --no-owner --no-privileges -h 127.0.0.1 -U krikbuzz_app -d krikbuzz_live" < backups\krikbuzz-live.dump
+docker compose --env-file .env.production -p krikbuzz-restore build migrate
+docker compose --env-file .env.production -p krikbuzz-restore run --rm migrate python -m alembic current --check-heads
+docker compose --env-file .env.production -p krikbuzz-restore run --rm migrate python -m alembic check
+```
+
+Verify the restored fixtures, match scores and account inventory before cutover. Use environment and volume names belonging to the recovery project. Protect backup files as application data. [PostgreSQL backup and restore](https://www.postgresql.org/docs/18/backup-dump.html)
+
+### Security and operating limits
+
+- Production requires an HTTPS origin, explicit database credentials and a generated JWT secret. Interactive API schema routes are disabled. HTTPS, CSP and response security headers are set at Caddy. API responses prevent caching. Clients receive generic messages for unexpected API errors.
+- Bearer tokens expire after 60 minutes by default and live in session storage. Logout clears the browser copy. A previously issued token can still be used until expiry or signing-key rotation. Role and account existence are checked on protected requests.
+- The public WebSockets provide read-only scores, chat and insights. Production upgrades require a permitted browser origin. Caddy and the API bound request handling. The API caps request bodies at 64 KiB, receives WebSocket messages up to 4 KiB under the supplied Uvicorn command, and caps live sockets at 24 per client address and 240 overall. Login and signup share a 12-per-address and 120-per-process one-minute budget, plus a four-request concurrency cap. Existing fan chat and Ask the Match limits still apply. No cross-instance rate or session state is coordinated.
+- PostgreSQL restores committed scores, chat history and insight jobs after a restart. Abandoned AI claims become available after the 75-second lease and are retried locally. A simulator task is process-local. Start it explicitly from the persisted score after a restart. The current deployment supports one API process. Shared simulator ownership, rate limiting and stream routing need coordination before scaling horizontally.
+- Future work includes coordinated multi-worker operation, central metrics and alerting, background notifications for saved matches and additional cricket rule variants.
 
 ## Batch 3 fan engagement
 
@@ -366,4 +459,4 @@ git diff --check
 
 For the browser walkthrough, use independent administrator and fan sessions. Filter persisted fixtures, save a match, refresh and revisit it from **My account**. Open analytics, start scoring from the administrator session, and check the fan scorecard and alerts during play and after reconnect. The consolidated PostgreSQL regression suite exercises migration reversal, ownership, duplicate writes and analytics with legal and illegal deliveries.
 
-Alerts are scoped to the open scorecard. Saved matches have no background notification inbox, and prediction settlements appear on the prediction panel, account and leaderboard. Incomplete innings show the deliveries scored so far. Historical player statistics and partnership breakdowns are outside this batch. Live Gemini and Groq validation and deployment remain deferred.
+Alerts are scoped to the open scorecard. Prediction settlements appear on the prediction panel, account and leaderboard. Incomplete innings show the deliveries scored so far. Historical player statistics, partnership breakdowns and a background notification inbox are future enhancements. Live Gemini and Groq validation remains deferred.

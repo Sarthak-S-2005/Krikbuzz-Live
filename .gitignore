@@ -1,6 +1,8 @@
 .env
 .env.*
 !.env.example
+!.env.production.example
+!.env.production.example
 .envrc
 .pgpass
 pgpass.conf
@@ -11,6 +13,9 @@ pgpass.conf
 *.pfx
 *.log
 pgdata/
+/backups/
+/krikbuzz-local-ca.crt
+/backups/
 /venv/
 /.cache/
 __pycache__/
