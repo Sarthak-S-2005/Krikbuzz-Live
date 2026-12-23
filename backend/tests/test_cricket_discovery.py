@@ -113,7 +113,7 @@ def test_cache_discovery_routes_filters_and_pagination(db_client, db_settings, m
         sync.save_fixtures(session, FixtureBatch((live, upcoming)), NOW)
         sync.save_fixtures(session, FixtureBatch((recent,)), NOW-timedelta(days=2))
     root = "/api/external-cricket/discovery"
-    previous_sync = app.state.cricket_sync
+    previous_sync = getattr(app.state, 'cricket_sync', None)
     app.state.cricket_sync = sync
     try:
         nav = db_client.get(f"{root}/navigation").json()

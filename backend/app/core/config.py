@@ -47,6 +47,7 @@ class Settings(DatabaseSettings):
     cricket_stale_after_seconds: Annotated[int, Field(ge=60, le=172800)] = 7200
     cricket_max_pages: Annotated[int, Field(ge=1, le=4)] = 2
     cricket_max_retries: Annotated[int, Field(ge=0, le=1)] = 1
+    cricket_advanced_feeds: tuple[Literal["scorecard", "squads"], ...] = ()
 
     @field_validator("cricket_base_url")
     @classmethod

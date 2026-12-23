@@ -5,6 +5,8 @@ from fastapi import APIRouter, Query, Request
 
 from app.core.database import DbSession
 from app.core.errors import ApiError
+from app.schemas.external_intelligence import MatchIntelligence, Tab
+from app.services.external_cricket.intelligence import read_intelligence
 from app.schemas.external_cricket import FixtureView, ProviderHealth, Window
 from app.services.external_cricket.cricketdata import CricketDataProvider
 from app.services.external_cricket.sync import CricketSync
@@ -29,11 +31,18 @@ def list_fixtures(
     request: Request, session: DbSession, window: Window = "all",
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0, le=10000)] = 0,
+    priority: bool = False,
     q: Annotated[str, Query(max_length=120, pattern=r"^[^\x00-\x1f\x7f]*$")] = "",
     format: Annotated[str | None, Query(min_length=1, max_length=40, pattern=r"^[^\x00-\x1f\x7f]+$")] = None,
 ) -> list[FixtureView]:
     sync = active_sync(request)
-    return sync.list_fixtures(session, window, limit, offset, search=q, format=format) if sync else []
+    if not sync:
+        return []
+    ranks = None
+    if priority:
+        catalog = request.app.state.cricket_discovery.get(session, sync)
+        ranks = {match.id: match.priority for match in catalog.fixtures if match.priority < 8}
+    return sync.list_fixtures(session, window, limit, offset, search=q, format=format, ranks=ranks)
 
 
 @router.get("/matches/{match_id}")
@@ -43,3 +52,20 @@ def match_detail(match_id: UUID, request: Request, session: DbSession) -> Fixtur
     if fixture is None:
         raise ApiError(404, "external_match_not_found", "External match not found.")
     return fixture
+
+
+
+@router.get("/matches/{match_id}/intelligence")
+def match_intelligence(
+    match_id: UUID, request: Request, session: DbSession, section: Tab = "summary",
+    innings: Annotated[str | None, Query(max_length=400)] = None,
+    over: Annotated[int | None, Query(ge=1, le=500)] = None,
+    offset: Annotated[int, Query(ge=0, le=2000)] = 0,
+    limit: Annotated[int, Query(ge=1, le=60)] = 30,
+) -> MatchIntelligence:
+    sync = active_sync(request)
+    fixture = sync.match(session, match_id) if sync else None
+    if fixture is None:
+        raise ApiError(404, "external_match_not_found", "External match not found.")
+    return read_intelligence(session, fixture, section, sync.provider.enrichment_feeds,
+                             sync.clock(), sync.stale_after, innings, over, offset, limit)

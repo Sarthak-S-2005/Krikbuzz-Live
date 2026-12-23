@@ -13,6 +13,7 @@ from starlette.concurrency import run_in_threadpool
 from app.core.config import Settings
 from app.models.external_cricket import ExternalFixture, ExternalSyncState
 from app.schemas.external_cricket import TERMINAL, WINDOW, FixtureDetails, FixtureView, ProviderHealth, Window
+from app.services.external_cricket.intelligence import enrich
 from app.services.external_cricket.provider import CricketProvider, FixtureBatch, ProviderError
 
 logger = logging.getLogger(__name__)
@@ -34,6 +35,7 @@ class CricketSync:
         self.provider = provider
         self.interval = timedelta(seconds=settings.cricket_sync_interval_seconds)
         self.stale_after = timedelta(seconds=settings.cricket_stale_after_seconds)
+        self.allow_enrichment = settings.cricket_max_pages > 1
         self.daily_budget = settings.cricket_daily_request_budget
         self.clock = clock
         self.stop = asyncio.Event()
@@ -53,7 +55,7 @@ class CricketSync:
             # Commit before the outbound attempt so timeouts, retries and restarts still count.
             state.request_times = [*times, now.timestamp()]
 
-    def save_fixtures(self, session: Session, batch: FixtureBatch, now: datetime) -> None:
+    def save_fixtures(self, session: Session, batch: FixtureBatch, now: datetime) -> dict[str, ExternalFixture]:
         fixtures = {fixture.external_id: fixture for fixture in batch.fixtures}
         existing = {
             fixture.external_id: fixture
@@ -62,6 +64,7 @@ class CricketSync:
                 ExternalFixture.external_id.in_(fixtures),
             ))
         }
+        saved = {}
         for external_id, fixture in fixtures.items():
             row = existing.get(external_id)
             if row is None:
@@ -81,7 +84,9 @@ class CricketSync:
                         for field in ("external_id", "code"):
                             if team[field] is None:
                                 team[field] = known_team.get(field)
-                if (row.status in TERMINAL and fixture.status in TERMINAL and details["scores"] is None
+                if details["name"] == " vs ".join(team["name"] for team in details["teams"]):
+                    details["name"] = row.details.get("name") or details["name"]
+                if (row.status == fixture.status and details["scores"] is None
                         and details["team_scores"] == row.details.get("team_scores")):
                     details["scores"] = row.details.get("scores")
             row.status = fixture.status
@@ -93,6 +98,8 @@ class CricketSync:
                 row.last_seen_live_at = None
             row.last_synced_at = now
             row.details = details
+            saved[external_id] = row
+        return saved
 
     def run_once(self) -> str:
         with self.factory.begin() as session:
@@ -127,13 +134,18 @@ class CricketSync:
                 state.next_sync_at = now + max(self.interval, retry)
                 return "degraded"
 
-            self.save_fixtures(session, batch, now)
+            saved = self.save_fixtures(session, batch, now)
+            detail_error = None
+            if self.allow_enrichment and self.provider.enrichment_feeds and batch.retry_after is None:
+                session.flush()
+                detail_error = enrich(session, self.provider, batch.fixtures, saved, now, self.reserve_request)
             state.error_code = None
             state.consecutive_failures = 0
-            state.partial = batch.partial
+            state.partial = batch.partial or detail_error is not None
             state.last_successful_sync_at = now
-            state.next_sync_at = now + max(self.interval, batch.retry_after or timedelta(0))
-            return "partial" if batch.partial else "ok"
+            detail_wait = detail_error.retry_after if detail_error else None
+            state.next_sync_at = now + max(self.interval, batch.retry_after or timedelta(0), detail_wait or timedelta(0))
+            return "partial" if state.partial else "ok"
 
     def start(self) -> None:
         self.task = asyncio.create_task(self.run())
@@ -166,7 +178,7 @@ class CricketSync:
 
     def list_fixtures(
         self, session: Session, window: Window, limit: int, offset: int, *,
-        search: str = "", format: str | None = None,
+        search: str = "", format: str | None = None, ranks: dict[UUID, int] | None = None,
     ) -> list[FixtureView]:
         now = self.clock()
         fixture = ExternalFixture
@@ -184,9 +196,10 @@ class CricketSync:
             statement = statement.where(or_(*(field.icontains(search, autoescape=True) for field in fields)))
         if format is not None:
             statement = statement.where(func.lower(details["format"].as_string()) == format.lower())
+        priority = [case(ranks, value=fixture.id, else_=8)] if ranks else []
         rows = session.scalars(
             statement.order_by(
-                case((live, 0), (upcoming, 1), else_=2),
+                case((live, 0), (upcoming, 1), else_=2), *priority,
                 case((recent, result_bound)).desc().nulls_last(), fixture.scheduled_at, fixture.id,
             ).limit(limit).offset(offset)
         )

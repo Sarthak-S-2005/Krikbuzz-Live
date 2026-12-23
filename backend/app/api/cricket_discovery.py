@@ -1,5 +1,5 @@
 from datetime import UTC, date, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -32,6 +32,7 @@ class Filters(BaseModel):
 
 class FixtureFilters(Filters):
     window: DiscoveryWindow = "all"
+    order: Literal["time", "priority"] = "time"
     format: str | None = Field(default=None, max_length=40)
     series: UUID | None = None
     team: UUID | None = None
@@ -105,7 +106,7 @@ def fixtures(scope: ReadContext, filters: Annotated[FixtureFilters, Query()]):
         and text_match(q, match.name, match.series_name, match.venue,
                        *(value for team in match.teams for value in (team.name, team.code)))
     ]
-    return select_page(order_matches(matches), filters, catalog, health)
+    return select_page(order_matches(matches, by_priority=filters.order == "priority"), filters, catalog, health)
 
 
 @router.get("/series", response_model=DiscoveryPage[SeriesSummary])
@@ -122,7 +123,7 @@ def series_list(scope: ReadContext, filters: Annotated[SeriesFilters, Query()]):
         and (not country or any(normal(item) == country for item in series.countries))
         and text_match(q, series.name, *(team.name for team in series.teams))
     ]
-    rows.sort(key=lambda item: (not item.india, not bool(item.states), -item.ends_at.timestamp(), normal(item.name), item.id))
+    rows.sort(key=lambda item: (not bool(item.states), item.priority, -item.ends_at.timestamp(), normal(item.name), item.id))
     return select_page(rows, filters, catalog, health)
 
 
@@ -162,7 +163,7 @@ def team_detail(scope: ReadContext, entity_id: UUID) -> TeamDetail:
 @router.get("/navigation")
 def navigation(scope: ReadContext) -> Navigation:
     catalog, health, now = scope
-    series = sorted(catalog.series.values(), key=lambda item: (not item.india, -item.ends_at.timestamp(), item.id))
+    series = sorted(catalog.series.values(), key=lambda item: (item.priority, -item.ends_at.timestamp(), item.id))
     teams = sorted(catalog.teams.values(), key=lambda item: (item.country != "India", normal(item.name), item.id))
     series_groups = {
         state: [link(row) for row in series if state in row.states][:4]
@@ -198,7 +199,8 @@ def options(scope: ReadContext) -> DiscoveryOptions:
 @router.get("/india")
 def india_overview(scope: ReadContext, category: Category | None = None) -> IndiaOverview:
     catalog, health, now = scope
-    rows = order_matches([match for match in catalog.fixtures if match.india and (not category or match.category == category)])
+    rows = order_matches([match for match in catalog.fixtures if match.india and (not category or match.category == category)],
+                         by_priority=True)
     matches = {label: [row for row in rows if evidence(row, now) == state][:6]
                for label, state in (("live", "current"), ("upcoming", "upcoming"), ("recent", "recent"))}
     related_series = {row.series_id for row in rows if row.series_id and evidence(row, now)}

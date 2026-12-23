@@ -472,3 +472,7 @@ Match Centre shows CricketData fixtures from the shared PostgreSQL cache alongsi
 ## Batch 7C cricket discovery
 
 Use Live Scores, Schedule, Results, Series, Teams and India Cricket from the main navigation. The match ticker and expandable directory read the same PostgreSQL cache as Match Centre. Series and team detail pages derive activity from the fixtures the provider supplied. See the [Batch 7C report](docs/batch-7c.md) for route coverage, classification, private launch commands and acceptance.
+
+## Batch 7D international discovery and match hub
+
+The global ticker prioritizes live cricket and then international fixtures within each match status, with space for upcoming matches and recent results. External match pages have linkable information, scorecard, squads, overs, graphs, highlights, commentary and statistics views. Advanced sections depend on authorized CricketData coverage and stay unavailable until their data is cached. The primary development database is at revision `0007`. See the [Batch 7D report](docs/batch-7d.md) for private launch, provider limits and validation.

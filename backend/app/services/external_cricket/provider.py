@@ -3,6 +3,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
+from app.schemas.external_intelligence import DetailData, Feed
 from app.schemas.external_cricket import Fixture, InningsTotal, ProviderCapabilities, Window
 
 ReserveRequest = Callable[[], None]
@@ -31,6 +32,7 @@ class FixtureBatch:
 class CricketProvider(ABC):
     name: str
     capabilities = ProviderCapabilities()
+    enrichment_feeds: tuple[Feed, ...] = ()
 
     @abstractmethod
     def fetch_fixtures(self, reserve_request: ReserveRequest) -> FixtureBatch:
@@ -39,6 +41,9 @@ class CricketProvider(ABC):
     @abstractmethod
     def fetch_match(self, external_id: str, reserve_request: ReserveRequest) -> Fixture:
         """Retrieve one normalized match without committing it to the cache."""
+
+    def fetch_enrichment(self, feed: Feed, external_id: str, reserve_request: ReserveRequest) -> tuple[Fixture | None, DetailData]:
+        raise ProviderError("feed_unsupported")
 
     def fetch_scorecard(self, external_id: str, reserve_request: ReserveRequest) -> list[InningsTotal] | None:
         if self.capabilities.scorecard == "none":

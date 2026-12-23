@@ -144,7 +144,7 @@ const windows: { id: DiscoveryWindow; label: string }[] = [
 function MatchDirectory({ window }: { window: DiscoveryWindow }) {
   const [page, setPage] = useState(0)
   const read = useCallback((signal: AbortSignal) => discoveryApi.fixtures(signal,
-    new URLSearchParams({ window, tz: browserTimezone(), limit: '36', offset: String(page * 36) })), [window, page])
+    new URLSearchParams({ window, order: 'priority', tz: browserTimezone(), limit: '36', offset: String(page * 36) })), [window, page])
   const { data, unavailable, retry } = useCachedCricket(read)
   const allGroups = new Map<string, { id: string | null; name: string; items: DiscoveryMatch[] }[]>()
   for (const match of data?.items ?? []) {

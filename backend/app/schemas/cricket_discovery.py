@@ -22,6 +22,7 @@ class DiscoveryMatch(BaseModel):
     series_name: str | None
     category: Category
     level: Level
+    priority: int
     countries: tuple[str, ...]
     india: bool
     fixture_label: str | None
@@ -48,6 +49,7 @@ class EntityLink(BaseModel):
 
 
 class SeriesSummary(EntityLink):
+    priority: int
     season: str | None
     states: tuple[SeriesState, ...]
     countries: tuple[str, ...]

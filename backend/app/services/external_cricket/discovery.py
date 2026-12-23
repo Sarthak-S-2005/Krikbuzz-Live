@@ -14,7 +14,7 @@ from app.schemas.cricket_discovery import (
     CATALOG_LIMIT, DiscoveryMatch, EntityLink, SeriesDetail, SeriesState, TeamDetail,
 )
 from app.schemas.external_cricket import TERMINAL, WINDOW, FixtureView
-from app.services.external_cricket.classification import SEASON, classify, normal
+from app.services.external_cricket.classification import SEASON, classify, competition, fixture_priority, normal
 from app.services.external_cricket.sync import CricketSync
 
 CATALOG_TTL_SECONDS = 20
@@ -111,7 +111,8 @@ def build_catalog(observations: list[Observation], now: datetime, truncated: boo
             result_at = match.completed_at or row.last_seen_live_at or match.scheduled_at
         fixture = DiscoveryMatch(
             id=match.id, provider=match.provider, name=match.name, teams=match.teams, team_ids=tids,
-            series_id=sid, series_name=match.series_name, category=meta.category, level=meta.level, countries=meta.countries,
+            series_id=sid, series_name=match.series_name, category=meta.category, level=meta.level,
+            priority=fixture_priority(match, meta), countries=meta.countries,
             india=meta.india, fixture_label=stage_label(match.name), format=match.format, venue=match.venue,
             status=match.status, phase=match.phase, status_text=match.status_text, result=match.result,
             scheduled_at=match.scheduled_at, result_at=result_at, last_synced_at=match.last_synced_at,
@@ -137,6 +138,7 @@ def build_catalog(observations: list[Observation], now: datetime, truncated: boo
         available = {evidence(row, now) for row in rows}
         series[sid] = SeriesDetail(
             id=sid, name=first.series_name, category=category, india=any(row.india for row in rows),
+            priority=min(row.priority for row in rows if evidence(row, now)) if available - {None} else min(row.priority for row in rows),
             countries=countries, season=season_by_id[sid], states=tuple(s for s in ("current", "upcoming", "recent") if s in available),
             fixture_count=len(rows), starts_at=min(row.scheduled_at for row in rows),
             ends_at=max(row.scheduled_at for row in rows), last_synced_at=max(row.last_synced_at for row in rows),
@@ -180,32 +182,37 @@ class DiscoveryCache:
             return catalog
 
 
-def order_matches(rows: list[DiscoveryMatch]) -> list[DiscoveryMatch]:
+def order_matches(rows: list[DiscoveryMatch], *, by_priority: bool = False) -> list[DiscoveryMatch]:
     def priority(match: DiscoveryMatch):
+        rank = match.priority if by_priority else 0
         if match.status == "live":
-            return (0, -match.scheduled_at.timestamp(), match.id)
+            return (0, rank, -match.scheduled_at.timestamp(), match.id)
         if match.result_at:
-            return (2, -match.result_at.timestamp(), match.id)
-        return (1, match.scheduled_at.timestamp(), match.id)
+            return (2, rank, -match.result_at.timestamp(), match.id)
+        return (1, rank, match.scheduled_at.timestamp(), match.id)
 
     return sorted(rows, key=priority)
 
 
 def ticker(catalog: Catalog, now: datetime) -> list[DiscoveryMatch]:
-    available = order_matches([match for match in catalog.fixtures if evidence(match, now)])
-    live = [match for match in available if match.status == "live"][:6]
-    chosen = {match.id for match in live}
-    selected = [*live]
-    # Reserve a small share for both India and the rest of the feed.
-    for groups in (
-        [match for match in available if match.india and match.status != "live"][:3],
-        [match for match in available if not match.india and match.status != "live"][:3],
-        available,
-    ):
-        for match in groups:
-            if len(selected) == 12:
+    available = order_matches([match for match in catalog.fixtures if evidence(match, now)], by_priority=True)
+    selected = []
+    seen = set()
+    competitions: Counter[str] = Counter()
+
+    def take(candidates: list[DiscoveryMatch], limit: int) -> None:
+        added = 0
+        for match in candidates:
+            if len(selected) == 12 or added == limit:
                 break
-            if match.id not in chosen:
+            circuit = competition(match.series_name) or "|".join(sorted(normal(team.name) for team in match.teams))
+            if match.id not in seen and competitions[circuit] < 2:
                 selected.append(match)
-                chosen.add(match.id)
-    return sorted(selected, key=lambda match: (match.status != "live", not match.india))
+                seen.add(match.id)
+                competitions[circuit] += 1
+                added += 1
+
+    for state, slots in (("current", 5), ("upcoming", 4), ("recent", 3)):
+        take([match for match in available if evidence(match, now) == state], slots)
+    take(available, 12 - len(selected))
+    return order_matches(selected, by_priority=True)

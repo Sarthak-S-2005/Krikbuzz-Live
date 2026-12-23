@@ -150,7 +150,7 @@ def compact_row(**values):
     }
 
 
-def test_compact_feed_deduplicates_and_enriches_one_match(offline_settings, http):
+def test_compact_feed_and_match_info_are_normalized_separately(offline_settings, http):
     calls, _, replies = http
     replies.extend([
         (200, envelope([compact_row(), compact_row(), compact_row(id="fixture-2", ms="result")]), {}),
@@ -160,9 +160,11 @@ def test_compact_feed_deduplicates_and_enriches_one_match(offline_settings, http
     batch = provider.fetch_fixtures(lambda: None)
     assert [fixture.external_id for fixture in batch.fixtures] == ["fixture-1", "fixture-2"]
     match, result = batch.fixtures
-    assert match.venue == "Cricket ground" and match.scores[0].balls == 279
+    detail, metadata = provider.fetch_enrichment("info", match.external_id, lambda: None)
+    assert match.venue is None and detail.venue == "Cricket ground" and detail.scores[0].balls == 279
     assert (match.teams[0].name, match.teams[0].code) == ("North", "NTH")
-    assert [team.external_id for team in match.teams] == ["north", "26"]
+    assert [team.external_id for team in detail.teams] == ["north", "26"]
+    assert metadata.info is not None
     assert match.team_scores == ("164/6 (46.3)", None)
     assert match.series_name == "Test series" and match.status == "live"
     assert result.status == "completed" and result.completed_at is None
@@ -172,19 +174,12 @@ def test_compact_feed_deduplicates_and_enriches_one_match(offline_settings, http
     assert not batch.partial and not replies
 
 
-def test_discovery_survives_enrichment_budget_exhaustion(offline_settings, http):
-    _, _, replies = http
-    replies.append((200, envelope([compact_row()]), {}))
-    available_in = timedelta(hours=4)
-    reservations = iter([None, ProviderError("budget_exhausted", retry_after=available_in)])
-
-    def reserve():
-        if failure := next(reservations):
-            raise failure
-
-    batch = CricketDataProvider(configured(offline_settings)).fetch_fixtures(reserve)
+def test_discovery_retains_rows_when_upstream_quota_is_exhausted(offline_settings, http):
+    calls, _, replies = http
+    replies.append((200, envelope([compact_row()], hitsToday=100, hitsLimit=100), {}))
+    batch = CricketDataProvider(configured(offline_settings)).fetch_fixtures(lambda: None)
     assert [fixture.external_id for fixture in batch.fixtures] == ["fixture-1"]
-    assert batch.partial and batch.retry_after == available_in
+    assert batch.retry_after == timedelta(hours=1) and len(calls) == 2
 
 
 def test_one_request_budget_and_malformed_compact_rows(offline_settings, http):
@@ -392,7 +387,7 @@ def test_only_registered_provider_cache_is_readable_and_cannot_be_scored(db_clie
     sync, provider, _, factory, _ = sync_world
     assert sync.run_once() == "ok"
     app = db_client.app
-    monkeypatch.setattr(app.state, "cricket_sync", sync)
+    monkeypatch.setitem(app.state._state, "cricket_sync", sync)
     base = "/api/external-cricket"
     assert db_client.get(f"{base}/matches").json() == []
     monkeypatch.setattr(CricketDataProvider, "name", provider.name)  # Register this isolated provider in this test only.

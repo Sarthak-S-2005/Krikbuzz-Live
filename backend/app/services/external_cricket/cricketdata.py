@@ -7,6 +7,8 @@ from time import sleep
 from urllib.parse import quote, urlencode, urlsplit
 
 from app.core.config import Settings
+from app.schemas.external_intelligence import DetailData, Feed
+from app.services.external_cricket.detail_normalization import info_payload, legal_balls, scorecard_payload, squads_payload
 from app.schemas.external_cricket import TERMINAL, ExternalTeam, Fixture, InningsTotal, ProviderCapabilities, Status
 from app.services.external_cricket.provider import CricketProvider, FixtureBatch, ProviderError, ReserveRequest
 
@@ -52,8 +54,7 @@ def map_status(row: dict, message: str | None) -> Status:
 
 
 def innings_total(item: dict) -> InningsTotal:
-    overs = re.fullmatch(r"(\d{1,4})(?:\.([0-5]))?", str(item.get("o", "")))
-    balls = int(overs[1]) * 6 + int(overs[2] or 0) if overs else None
+    balls = legal_balls(item.get("o"))
     return InningsTotal(label=label(item.get("inning")), runs=item.get("r"), wickets=item.get("w"), balls=balls)
 
 
@@ -152,7 +153,7 @@ class CricketDataProvider(CricketProvider):
         self.base_url = urlsplit(CRICKETDATA_ORIGIN)
         self.key = settings.cricket_api_key
         self.timeout = settings.cricket_timeout_seconds
-        self.max_pages = settings.cricket_max_pages
+        self.enrichment_feeds = ("info", *dict.fromkeys(settings.cricket_advanced_feeds))
         self.max_retries = settings.cricket_max_retries
 
     def _request(self, endpoint: str, params: dict) -> tuple[object, dict]:
@@ -197,6 +198,8 @@ class CricketDataProvider(CricketProvider):
             reason = str(envelope.get("reason") or envelope.get("message") or "").casefold()
             if self._quota_exhausted(quota) or re.search(r"quota|hits? limit|limit exceeded|rate limit|too many requests", reason):
                 raise ProviderError("rate_limited", retry_after=DEFAULT_RATE_BACKOFF)
+            if endpoint in {"match_scorecard", "match_squad"} and re.search(r"paid plan|subscription|trial|not available", reason):
+                raise ProviderError("feed_unsupported")
             if re.search(r"api.?key|unauthori[sz]ed|access denied", reason):
                 raise ProviderError("authentication_failed")
             if endpoint == "match_info" and "not found" in reason:
@@ -248,45 +251,32 @@ class CricketDataProvider(CricketProvider):
         if partial and not fixtures:
             raise ProviderError("invalid_response")
 
-        now = datetime.now(UTC)
-        # Prefer live enrichment, then the next scheduled match, then the latest result.
-        live = [row for row in fixtures.values() if row.status == "live"]
-        upcoming = [row for row in fixtures.values() if row.window(now) == "upcoming"]
-        recent = [row for row in fixtures.values() if row.window(now) == "recent"]
-        candidate = (max(live, key=lambda row: row.scheduled_at) if live else
-                     min(upcoming, key=lambda row: row.scheduled_at) if upcoming else
-                     max(recent, key=lambda row: row.scheduled_at) if recent else None)
-        if self._quota_exhausted(info):
-            return FixtureBatch(tuple(fixtures.values()), partial, DEFAULT_RATE_BACKOFF)
-        if candidate and self.max_pages > 1:
-            try:
-                detail = self.fetch_match(candidate.external_id, reserve_request)
-            except ProviderError as error:
-                if error.code == "sync_stopped":
-                    raise
-                return FixtureBatch(tuple(fixtures.values()), True, error.retry_after)
-            team_details = {team.name.casefold(): team for team in detail.teams}
-            teams = tuple(
-                team.model_copy(update={
-                    "external_id": team.external_id or rich.external_id, "code": team.code or rich.code,
-                }) if len(team_details) == 2 and (rich := team_details.get(team.name.casefold())) else team
-                for team in candidate.teams
-            )
-            fixtures[candidate.external_id] = candidate.model_copy(update={
-                "name": detail.name, "venue": detail.venue, "series_id": detail.series_id,
-                "series_name": detail.series_name or candidate.series_name, "scores": detail.scores, "teams": teams,
-            })
-        return FixtureBatch(tuple(fixtures.values()), partial)
+        retry = DEFAULT_RATE_BACKOFF if self._quota_exhausted(info) else None
+        return FixtureBatch(tuple(fixtures.values()), partial, retry)
 
     def fetch_match(self, external_id: str, reserve_request: ReserveRequest) -> Fixture:
-        data, _ = self._get("match_info", reserve_request, id=external_id)
+        fixture, _ = self.fetch_enrichment("info", external_id, reserve_request)
+        return fixture
+
+    def fetch_enrichment(
+        self, feed: Feed, external_id: str, reserve_request: ReserveRequest,
+    ) -> tuple[Fixture | None, DetailData]:
+        endpoints = {"info": "match_info", "scorecard": "match_scorecard", "squads": "match_squad"}
+        if feed not in self.enrichment_feeds or feed not in endpoints:
+            raise ProviderError("feed_unsupported")
+        data, _ = self._get(endpoints[feed], reserve_request, id=external_id)
+        if feed == "squads":
+            if not isinstance(data, list):
+                raise ProviderError("invalid_response")
+            return None, squads_payload(data)
+        if not isinstance(data, dict) or data.get("id") != external_id:
+            raise ProviderError("invalid_response")
         try:
-            fixture = normalize(data)
+            if feed == "info":
+                return normalize(data), info_payload(data)
+            return None, scorecard_payload(data)
         except (ValueError, OverflowError):
             raise ProviderError("invalid_response") from None
-        if fixture.external_id != external_id:
-            raise ProviderError("invalid_response")
-        return fixture
 
 
 def configured_provider(settings: Settings) -> CricketProvider | None:

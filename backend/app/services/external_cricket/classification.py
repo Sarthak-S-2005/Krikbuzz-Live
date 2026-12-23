@@ -2,7 +2,7 @@ import re
 from dataclasses import dataclass
 
 from app.schemas.cricket_discovery import Category, Level
-from app.schemas.external_cricket import FixtureView
+from app.schemas.external_cricket import Fixture
 
 FULL_MEMBERS = frozenset(
     "Afghanistan|Australia|Bangladesh|England|India|Ireland|New Zealand|Pakistan|South Africa|Sri Lanka|West Indies|Zimbabwe".split("|")
@@ -98,7 +98,7 @@ def team_class(name: str, nation: str | None, women: bool, youth: bool, *,
     return TeamClass()
 
 
-def classify(match: FixtureView) -> MatchClass:
+def classify(match: Fixture) -> MatchClass:
     circuit = competition(match.series_name)
     designated = [designation(team.name) for team in match.teams]
     recognized = [item[0] for item in designated]
@@ -142,3 +142,16 @@ def classify(match: FixtureView) -> MatchClass:
     level = ("development" if youth else "domestic" if domestic else "franchise" if franchise else
              "international" if representative and countries else "unknown")
     return MatchClass(category, level, india, teams, tuple(sorted(countries)))
+
+
+
+def fixture_priority(match: Fixture, meta: MatchClass) -> int:
+    if meta.level == "international":
+        if meta.india:
+            return 1 if meta.category == "women" else 0
+        return 3 if any(country in ASSOCIATES for country in meta.countries) else 2
+    if meta.level == "franchise" and not has_label(competition(match.series_name), ("indian softball cricket league",)):
+        return 4
+    if meta.level == "domestic":
+        return 5 if meta.india else 6
+    return 7 if meta.level == "development" else 8

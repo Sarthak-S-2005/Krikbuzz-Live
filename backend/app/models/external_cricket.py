@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import CheckConstraint, DateTime, Index, String, UniqueConstraint
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, String, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -40,3 +40,14 @@ class ExternalSyncState(Base):
     consecutive_failures: Mapped[int] = mapped_column(default=0, server_default="0")
     error_code: Mapped[str | None] = mapped_column(String(32))
     partial: Mapped[bool] = mapped_column(default=False, server_default="false")
+
+
+class ExternalMatchDetail(Base):
+    __tablename__ = "external_cricket_details"
+    __table_args__ = (
+        CheckConstraint("feed IN ('info', 'scorecard', 'squads', 'timeline')", name="ck_external_cricket_detail_feed"),
+    )
+
+    fixture_id: Mapped[UUID] = mapped_column(ForeignKey("external_cricket_fixtures.id", ondelete="CASCADE"), primary_key=True)
+    feed: Mapped[str] = mapped_column(String(12), primary_key=True)
+    snapshot: Mapped[dict] = mapped_column(JSONB)
