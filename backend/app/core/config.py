@@ -37,6 +37,26 @@ class Settings(DatabaseSettings):
     jwt_secret: Annotated[SecretStr, Field(min_length=43)]
     jwt_ttl_minutes: Annotated[int, Field(ge=1, le=1440)] = 60
     cors_origins: list[str] = []
+    cricket_provider: Literal["disabled", "cricketdata"] = "disabled"
+    cricket_api_key: SecretStr | None = None
+    cricket_base_url: str = "https://api.cricapi.com/v1"
+    cricket_sync_enabled: bool = False
+    cricket_timeout_seconds: Annotated[float, Field(ge=0.1, le=10, allow_inf_nan=False)] = 5
+    cricket_daily_request_budget: Annotated[int, Field(ge=1, le=10000)] = 80
+    cricket_sync_interval_seconds: Annotated[int, Field(ge=60, le=86400)] = 3600
+    cricket_stale_after_seconds: Annotated[int, Field(ge=60, le=172800)] = 7200
+    cricket_max_pages: Annotated[int, Field(ge=1, le=4)] = 2
+    cricket_max_retries: Annotated[int, Field(ge=0, le=1)] = 1
+
+    @field_validator("cricket_base_url")
+    @classmethod
+    def validate_cricket_url(cls, value: str) -> str:
+        parts = urlsplit(value)
+        if (parts.scheme != "https" or not parts.hostname or parts.username is not None
+                or "?" in value or "#" in value or any(char.isspace() for char in value)):
+            raise ValueError("Use an HTTPS cricket API base URL without credentials, query or fragment.")
+        _ = parts.port
+        return value.rstrip("/")
 
     @field_validator("cors_origins")
     @classmethod

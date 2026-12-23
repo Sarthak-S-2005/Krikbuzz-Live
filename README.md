@@ -460,3 +460,7 @@ git diff --check
 For the browser walkthrough, use independent administrator and fan sessions. Filter persisted fixtures, save a match, refresh and revisit it from **My account**. Open analytics, start scoring from the administrator session, and check the fan scorecard and alerts during play and after reconnect. The consolidated PostgreSQL regression suite exercises migration reversal, ownership, duplicate writes and analytics with legal and illegal deliveries.
 
 Alerts are scoped to the open scorecard. Prediction settlements appear on the prediction panel, account and leaderboard. Incomplete innings show the deliveries scored so far. Historical player statistics, partnership breakdowns and a background notification inbox are future enhancements. Live Gemini and Groq validation remains deferred.
+
+## Batch 7A external cricket foundation
+
+The provider cache, isolated migration and setup instructions are documented in the [Batch 7A report](docs/batch-7a.md). External synchronization defaults to disabled. The Batch 7A migration was validated against the isolated test database.
