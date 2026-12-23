@@ -34,7 +34,8 @@ function ExternalMatchScorecard({ id }: { id: string }) {
         {(match.result ?? match.status_text) && <p className="external-result">{match.result ?? match.status_text}</p>}
         <div className="external-match-source">
           <a href="https://cricketdata.org/">Data from CricketData</a>
-          <span>Updated <LocalTime value={match.last_synced_at} /></span>
+          <span>Cache synced <LocalTime value={match.last_synced_at} /></span>
+          {match.provider_updated_at && <span>Provider update <LocalTime value={match.provider_updated_at} /></span>}
         </div>
       </header>
       {match.stale && <p className="panel match-feedback">These scores are from the last successful update and may have changed.</p>}

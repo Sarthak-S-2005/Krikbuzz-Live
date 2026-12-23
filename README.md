@@ -468,3 +468,7 @@ The provider cache, isolated migration and setup instructions are documented in 
 ## Batch 7B real-world cricket
 
 Match Centre shows CricketData fixtures from the shared PostgreSQL cache alongside simulated and manual matches. Real-world scorecards display available innings totals and the timestamp of the last successful update. The local application was migrated forward to revision `0006` and verified with the authorized free account. The tracked production configuration defaults to disabled. See the [Batch 7B report](docs/batch-7b.md) for private local launch commands, provider coverage and acceptance results.
+
+## Batch 7C cricket discovery
+
+Use Live Scores, Schedule, Results, Series, Teams and India Cricket from the main navigation. The match ticker and expandable directory read the same PostgreSQL cache as Match Centre. Series and team detail pages derive activity from the fixtures the provider supplied. See the [Batch 7C report](docs/batch-7c.md) for route coverage, classification, private launch commands and acceptance.

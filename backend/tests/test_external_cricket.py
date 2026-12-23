@@ -162,6 +162,7 @@ def test_compact_feed_deduplicates_and_enriches_one_match(offline_settings, http
     match, result = batch.fixtures
     assert match.venue == "Cricket ground" and match.scores[0].balls == 279
     assert (match.teams[0].name, match.teams[0].code) == ("North", "NTH")
+    assert [team.external_id for team in match.teams] == ["north", "26"]
     assert match.team_scores == ("164/6 (46.3)", None)
     assert match.series_name == "Test series" and match.status == "live"
     assert result.status == "completed" and result.completed_at is None

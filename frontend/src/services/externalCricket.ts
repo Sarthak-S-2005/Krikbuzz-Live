@@ -3,6 +3,8 @@ import { request } from './api'
 export type MatchWindow = 'live' | 'upcoming' | 'recent'
 export type ExternalStatus = 'scheduled' | 'live' | 'completed' | 'abandoned' | 'cancelled' | 'postponed' | 'unknown'
 
+export type ExternalPhase = ExternalStatus | 'toss' | 'innings_break' | 'delayed' | 'interrupted'
+
 export type ExternalMatch = {
   id: string
   source: 'external'
@@ -13,6 +15,8 @@ export type ExternalMatch = {
   venue: string | null
   series_name: string | null
   status: ExternalStatus
+  phase?: ExternalPhase
+  provider_updated_at?: string | null
   status_text: string | null
   result: string | null
   scheduled_at: string

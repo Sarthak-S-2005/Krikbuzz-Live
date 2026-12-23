@@ -12,6 +12,7 @@ import { MatchDetail } from './pages/MatchDetail'
 import { ExternalMatchDetail } from './pages/ExternalMatchDetail'
 import { AuthPage } from './pages/AuthPage'
 import { MatchCentre } from './pages/MatchCentre'
+import { DiscoveryDetail, EntityDirectory, FixtureDiscovery, IndiaCricket } from './pages/CricketDiscovery'
 
 export function App() {
   return (
@@ -19,6 +20,14 @@ export function App() {
       <Routes>
         <Route element={<AppLayout />}>
           <Route index element={<MatchCentre />} />
+          <Route path="live" element={<FixtureDiscovery window="live" />} />
+          <Route path="schedule" element={<FixtureDiscovery window="upcoming" />} />
+          <Route path="results" element={<FixtureDiscovery window="recent" />} />
+          <Route path="series" element={<EntityDirectory kind="series" />} />
+          <Route path="series/:entityId" element={<DiscoveryDetail kind="series" />} />
+          <Route path="teams" element={<EntityDirectory kind="teams" />} />
+          <Route path="teams/:entityId" element={<DiscoveryDetail kind="teams" />} />
+          <Route path="india" element={<IndiaCricket />} />
           <Route path="matches/:matchId" element={<MatchDetail />} />
           <Route path="real-matches/:matchId" element={<ExternalMatchDetail />} />
           <Route path="leaderboard" element={<Leaderboard />} />

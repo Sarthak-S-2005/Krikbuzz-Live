@@ -71,9 +71,16 @@ class CricketSync:
                 session.add(row)
             details = FixtureDetails.model_validate(fixture.model_dump()).model_dump(mode="json")
             if row.details and row.scheduled_at == fixture.scheduled_at:
-                for field in ("venue", "series_id"):
+                for field in ("venue", "series_id", "series_name"):
                     if details[field] is None:
                         details[field] = row.details.get(field)
+                previous_teams = {team["name"].casefold(): team for team in row.details.get("teams", ())}
+                if len(previous_teams) == 2:
+                    for team in details["teams"]:
+                        known_team = previous_teams.get(team["name"].casefold(), {})
+                        for field in ("external_id", "code"):
+                            if team[field] is None:
+                                team[field] = known_team.get(field)
                 if (row.status in TERMINAL and fixture.status in TERMINAL and details["scores"] is None
                         and details["team_scores"] == row.details.get("team_scores")):
                     details["scores"] = row.details.get("scores")

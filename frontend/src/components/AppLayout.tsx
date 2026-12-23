@@ -2,11 +2,16 @@ import { Activity, ChevronRight, LogOut } from 'lucide-react'
 import { startTransition, useEffect, useRef } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../hooks/auth-context'
+import { useCachedCricket } from '../hooks/useCachedCricket'
+import { discoveryApi } from '../services/cricketDiscovery'
+import { CricketNavigation, CricketStrip } from './GlobalCricket'
 
 export function AppLayout() {
   const { session, endSession } = useAuth()
   const { pathname } = useLocation()
   const navigate = useNavigate()
+  const fanRoute = !/^\/(?:login|signup|account|admin)(?:\/|$)/.test(pathname)
+  const discovery = useCachedCricket(discoveryApi.navigation, fanRoute)
   const main = useRef<HTMLElement>(null)
   const previousPath = useRef(pathname)
 
@@ -15,10 +20,14 @@ export function AppLayout() {
       '/login': 'Log in', '/signup': 'Sign up', '/account': 'My account',
       '/leaderboard': 'Leaderboard', '/predictions/upcoming': 'Upcoming predictions',
       '/account/favorites': 'Saved matches', '/admin': 'Manage matches',
+      '/live': 'Live Scores', '/schedule': 'Schedule', '/results': 'Results',
+      '/series': 'Series', '/teams': 'Teams', '/india': 'India Cricket',
     }
     const routeTitle = pathname.startsWith('/admin/matches/')
       ? (pathname.endsWith('/chat') ? 'Chat moderation' : 'Match scoring')
-      : pathname.startsWith('/matches/') ? 'Match scorecard' : 'Match centre'
+      : /^\/(?:real-)?matches\//.test(pathname) ? 'Match scorecard'
+        : pathname.startsWith('/series/') ? 'Series detail'
+          : pathname.startsWith('/teams/') ? 'Team detail' : 'Match centre'
     document.title = `${titles[pathname] ?? routeTitle} | Krikbuzz Live`
 
     if (previousPath.current !== pathname) {
@@ -43,12 +52,10 @@ export function AppLayout() {
             <span className="brand-icon"><Activity strokeWidth={2.7} size={21} aria-hidden="true" /></span>
             <span>Krikbuzz<span className="brand-live">Live</span></span>
           </Link>
-          <nav className="site-nav" aria-label="Main navigation">
-            <NavLink className="nav-match" to="/" end>Match centre</NavLink>
-            <NavLink className="button button-quiet nav-leaderboard" to="/leaderboard">Leaderboard</NavLink>
+          <CricketNavigation data={discovery.data} />
+          <nav className="site-nav cricket-account-nav" aria-label="Account navigation">
             {session.status === 'authenticated' && (
               <>
-                {session.user.role === 'admin' && <NavLink className="button button-quiet" to="/admin">Manage matches</NavLink>}
                 <NavLink className="button button-quiet" to="/account">My account</NavLink>
                 <button type="button" className="button button-outline" onClick={logout}>
                   <LogOut size={16} aria-hidden="true" /> Log out
@@ -67,6 +74,7 @@ export function AppLayout() {
           </nav>
         </div>
       </header>
+      {fanRoute && <CricketStrip data={discovery.data} unavailable={discovery.unavailable} />}
       <main className="page-width main-content" id="main-content" tabIndex={-1} ref={main}>
         <Outlet />
       </main>

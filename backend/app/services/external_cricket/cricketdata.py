@@ -265,9 +265,16 @@ class CricketDataProvider(CricketProvider):
                 if error.code == "sync_stopped":
                     raise
                 return FixtureBatch(tuple(fixtures.values()), True, error.retry_after)
+            team_details = {team.name.casefold(): team for team in detail.teams}
+            teams = tuple(
+                team.model_copy(update={
+                    "external_id": team.external_id or rich.external_id, "code": team.code or rich.code,
+                }) if len(team_details) == 2 and (rich := team_details.get(team.name.casefold())) else team
+                for team in candidate.teams
+            )
             fixtures[candidate.external_id] = candidate.model_copy(update={
                 "name": detail.name, "venue": detail.venue, "series_id": detail.series_id,
-                "series_name": detail.series_name or candidate.series_name, "scores": detail.scores,
+                "series_name": detail.series_name or candidate.series_name, "scores": detail.scores, "teams": teams,
             })
         return FixtureBatch(tuple(fixtures.values()), partial)
 

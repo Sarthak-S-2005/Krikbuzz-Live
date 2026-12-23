@@ -14,6 +14,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from app.api.auth import router as auth_router
 from app.api.intelligence import router as intelligence_router
 from app.api.chat import router as chat_router
+from app.api.cricket_discovery import router as cricket_discovery_router
 from app.api.external_cricket import router as external_cricket_router
 from app.api.favorites import router as favorites_router
 from app.api.predictions import router as predictions_router
@@ -26,6 +27,7 @@ from app.services.ai.assistant import AskLimits
 from app.services.ai.providers import AISettings, Intelligence, load_settings
 from app.services.ai.worker import AIWorker
 from app.services.external_cricket.cricketdata import configured_provider
+from app.services.external_cricket.discovery import DiscoveryCache
 from app.services.external_cricket.sync import CricketSync
 from app.services.live import MatchHub, router as live_router
 from app.services.simulator import MatchSimulator
@@ -78,6 +80,7 @@ def create_app(settings: Settings | None = None, *, ai_settings: AISettings | No
     )
     app.state.settings = settings
     app.state.cricket_sync = None
+    app.state.cricket_discovery = DiscoveryCache()
     app.state.session_factory = factory
     app.state.match_hub = hub
     app.state.chat_hub = MatchHub()
@@ -99,6 +102,7 @@ def create_app(settings: Settings | None = None, *, ai_settings: AISettings | No
     app.include_router(auth_router)
     app.include_router(favorites_router)
     app.include_router(external_cricket_router)
+    app.include_router(cricket_discovery_router)
     app.include_router(matches_router)
     app.include_router(match_admin_router)
     app.include_router(live_router)

@@ -1,10 +1,11 @@
 import { ArrowUpRight } from 'lucide-react'
 import { Link } from 'react-router-dom'
-import type { ExternalMatch, ExternalStatus } from '../services/externalCricket'
+import type { ExternalMatch, ExternalPhase } from '../services/externalCricket'
 
-const statuses: Record<ExternalStatus, string> = {
+export const phaseLabels: Record<ExternalPhase, string> = {
   scheduled: 'Upcoming', live: 'Live', completed: 'Completed', abandoned: 'Abandoned',
   cancelled: 'Cancelled', postponed: 'Postponed', unknown: 'Status unavailable',
+  toss: 'Toss completed', innings_break: 'Innings break', delayed: 'Delayed', interrupted: 'Play interrupted',
 }
 
 const localDateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
@@ -15,7 +16,7 @@ export function LocalTime({ value }: { value: string }) {
 
 export function ExternalFlags({ match }: { match: ExternalMatch }) {
   return <div className="match-flags">
-    <span className={`match-state match-state-${match.status}`}>{statuses[match.status]}</span>
+    <span className={`match-state match-state-${match.status}`}>{phaseLabels[match.phase ?? match.status]}</span>
     {match.format && <span className="match-tag">{match.format}</span>}
     {match.stale && <span className="match-tag cricket-stale">Stale data</span>}
   </div>

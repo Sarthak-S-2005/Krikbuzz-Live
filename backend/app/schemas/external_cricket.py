@@ -1,11 +1,16 @@
+import re
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import AfterValidator, AwareDatetime, BaseModel, Field, StringConstraints
+from pydantic import AfterValidator, AwareDatetime, BaseModel, Field, StringConstraints, computed_field
 
 Status = Literal["scheduled", "live", "completed", "abandoned", "cancelled", "postponed", "unknown"]
 Window = Literal["all", "live", "upcoming", "recent"]
+Phase = Literal[
+    "scheduled", "toss", "live", "innings_break", "delayed", "interrupted",
+    "completed", "abandoned", "cancelled", "postponed", "unknown",
+]
 TERMINAL = ("completed", "abandoned", "cancelled")
 WINDOW = timedelta(hours=48)
 ProviderId = Annotated[str, StringConstraints(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.:-]+$")]
@@ -38,6 +43,7 @@ class FixtureDetails(BaseModel):
     result: Label | None = None
     scores: list[InningsTotal] | None = None
     team_scores: tuple[Label | None, Label | None] | None = None
+    provider_updated_at: UtcDatetime | None = None
 
 
 class Fixture(FixtureDetails):
@@ -45,6 +51,24 @@ class Fixture(FixtureDetails):
     status: Status
     scheduled_at: UtcDatetime
     completed_at: UtcDatetime | None = None
+
+    @computed_field
+    @property
+    def phase(self) -> Phase:
+        if self.status in TERMINAL or self.status == "postponed":
+            return self.status
+        text = (self.status_text or "").casefold()
+        if self.status == "live":
+            if re.search(r"\b(innings break|innings interval|between innings)\b", text):
+                return "innings_break"
+            if re.search(r"\b(interrupt(?:ed|ion)|rain stops play|play suspended|bad light stops play|delay(?:ed)?)\b", text):
+                return "interrupted"
+            return "live"
+        if re.search(r"\b(delay(?:ed)?|start pushed back|awaiting inspection)\b", text):
+            return "delayed"
+        if re.search(r"\b(won the toss|opt(?:s|ed)? to (?:bat|bowl|field)|elect(?:s|ed)? to (?:bat|bowl|field))\b", text):
+            return "toss"
+        return self.status
 
     def window(self, now: datetime, last_seen_live_at: datetime | None = None) -> Window | None:
         if self.status == "live":
