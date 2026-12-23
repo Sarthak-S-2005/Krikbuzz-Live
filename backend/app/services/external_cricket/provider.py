@@ -75,4 +75,3 @@ class MockCricketProvider(CricketProvider):
             if fixture.external_id == external_id:
                 return fixture
         raise ProviderError("match_not_found")
-

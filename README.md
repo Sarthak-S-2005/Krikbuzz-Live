@@ -464,3 +464,7 @@ Alerts are scoped to the open scorecard. Prediction settlements appear on the pr
 ## Batch 7A external cricket foundation
 
 The provider cache, isolated migration and setup instructions are documented in the [Batch 7A report](docs/batch-7a.md). External synchronization defaults to disabled. The Batch 7A migration was validated against the isolated test database.
+
+## Batch 7B real-world cricket
+
+Match Centre shows CricketData fixtures from the shared PostgreSQL cache alongside simulated and manual matches. Real-world scorecards display available innings totals and the timestamp of the last successful update. The local application was migrated forward to revision `0006` and verified with the authorized free account. The tracked production configuration defaults to disabled. See the [Batch 7B report](docs/batch-7b.md) for private local launch commands, provider coverage and acceptance results.

@@ -13,13 +13,14 @@ function admin<T>(token: string, path: string, data?: object, signal?: AbortSign
 
 export const cricketApi = {
   list: (signal: AbortSignal, offset = 0, limit = 30, options: {
-    q?: string; status?: MatchStatus; format?: MatchFormat; liveFirst?: boolean
+    q?: string; status?: MatchStatus; format?: MatchFormat; liveFirst?: boolean; simulated?: boolean
   } = {}) => {
     const params = new URLSearchParams({ offset: String(offset), limit: String(limit) })
     if (options.q) params.set('q', options.q)
     if (options.status) params.set('status', options.status)
     if (options.format) params.set('format', options.format)
     if (options.liveFirst) params.set('live_first', 'true')
+    if (options.simulated !== undefined) params.set('simulated', String(options.simulated))
     return request<Match[]>(`/api/matches?${params}`, { signal })
   },
   analytics: (id: string, signal: AbortSignal) => request<MatchAnalytics>(`/api/matches/${id}/analytics`, { signal }),

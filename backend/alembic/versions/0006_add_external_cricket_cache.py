@@ -50,4 +50,3 @@ def upgrade():
 def downgrade():
     op.drop_table("external_cricket_sync")
     op.drop_table("external_cricket_fixtures")
-

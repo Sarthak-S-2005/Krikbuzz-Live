@@ -111,7 +111,7 @@ def match_listing():
 
 def list_matches(
     session: Session, limit: int, offset: int, *, search: str = "", status: MatchStatus | None = None,
-    format: MatchFormat | None = None, live_first: bool = False,
+    format: MatchFormat | None = None, live_first: bool = False, simulated: bool | None = None,
 ) -> list[MatchView]:
     statement = match_listing()
     if search := search.strip():
@@ -124,6 +124,8 @@ def list_matches(
         statement = statement.where(Match.status == status)
     if format is not None:
         statement = statement.where(Match.format == format)
+    if simulated is not None:
+        statement = statement.where(Match.simulated == simulated)
     if live_first:
         statement = statement.order_by(
             case((Match.status == "live", 0), (Match.status == "scheduled", 1), else_=2),

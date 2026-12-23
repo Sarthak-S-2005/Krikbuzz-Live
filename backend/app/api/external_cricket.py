@@ -29,9 +29,11 @@ def list_fixtures(
     request: Request, session: DbSession, window: Window = "all",
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0, le=10000)] = 0,
+    q: Annotated[str, Query(max_length=120, pattern=r"^[^\x00-\x1f\x7f]*$")] = "",
+    format: Annotated[str | None, Query(min_length=1, max_length=40, pattern=r"^[^\x00-\x1f\x7f]+$")] = None,
 ) -> list[FixtureView]:
     sync = active_sync(request)
-    return sync.list_fixtures(session, window, limit, offset) if sync else []
+    return sync.list_fixtures(session, window, limit, offset, search=q, format=format) if sync else []
 
 
 @router.get("/matches/{match_id}")
@@ -41,4 +43,3 @@ def match_detail(match_id: UUID, request: Request, session: DbSession) -> Fixtur
     if fixture is None:
         raise ApiError(404, "external_match_not_found", "External match not found.")
     return fixture
-

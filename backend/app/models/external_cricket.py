@@ -40,4 +40,3 @@ class ExternalSyncState(Base):
     consecutive_failures: Mapped[int] = mapped_column(default=0, server_default="0")
     error_code: Mapped[str | None] = mapped_column(String(32))
     partial: Mapped[bool] = mapped_column(default=False, server_default="false")
-

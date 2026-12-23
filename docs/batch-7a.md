@@ -92,4 +92,3 @@ The original match, team, player, prediction, chat and favorite data paths conti
 ## L. Git checkpoint
 
 Review the Batch 7A diff against baseline `99e1c44` on `feature/real-world-cricket-integration`. Include the isolated migration, provider code, tests and documentation in one local checkpoint such as `Complete Batch 7A external cricket data foundation`. Keep the live provider acceptance and any browser wiring in the next checkpoint.
-

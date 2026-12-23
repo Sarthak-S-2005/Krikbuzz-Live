@@ -2,17 +2,29 @@ import { Bookmark, CalendarDays, Search } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { MatchCard, statuses } from '../components/Cricket'
+import { ExternalMatchResults } from '../components/ExternalMatchResults'
 import { useAuth } from '../hooks/auth-context'
 import { cricketApi, errorMessage } from '../services/cricket'
 import type { Match, MatchFormat, MatchStatus } from '../types/cricket'
 import stadium from '../assets/stadium.webp'
 
 const groups = ['live', 'scheduled', 'completed'] as const
-const formats = ['T20', 'ODI', 'Custom'] as const
+const localFormats = ['T20', 'ODI', 'Custom'] as const
+const formats = ['T20', 'T20I', 'ODI', 'Test', 'T10', 'List A', 'First-class', 'The Hundred', 'Custom'] as const
+const sources = [
+  { value: 'external', label: 'Real-world' },
+  { value: 'simulated', label: 'Simulated' },
+  { value: 'manual', label: 'Manual' },
+] as const
+const localSources = [
+  { simulated: true, title: 'Simulated matches' },
+  { simulated: false, title: 'Manual matches' },
+] as const
 const PAGE_SIZE = 24
 const MAX_PAGE = Math.floor(10000 / PAGE_SIZE) + 1
 
-type Filters = { q: string; status?: MatchStatus; format?: MatchFormat; page: number }
+type Source = typeof sources[number]['value']
+type Filters = { q: string; status?: MatchStatus; format?: string; source?: Source; page: number }
 
 function readFilters(params: URLSearchParams): Filters {
   const status = groups.find(value => value === params.get('status'))
@@ -20,11 +32,12 @@ function readFilters(params: URLSearchParams): Filters {
   const page = Number(params.get('page'))
   return {
     q: (params.get('q') ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 120),
-    status, format, page: Number.isInteger(page) && page >= 1 && page <= MAX_PAGE ? page : 1,
+    status, format, source: sources.find(({ value }) => value === params.get('source'))?.value, page: Number.isInteger(page) && page >= 1 && page <= MAX_PAGE ? page : 1,
   }
 }
 
-function MatchResults({ q, status, format, page, onPage, clear }: Filters & {
+function MatchResults({ q, status, format, source, page, onPage, clear }: Omit<Filters, 'format'> & {
+  format?: MatchFormat;
   onPage: (page: number) => void; clear: () => void
 }) {
   const [matches, setMatches] = useState<Match[] | null>(null)
@@ -44,7 +57,9 @@ function MatchResults({ q, status, format, page, onPage, clear }: Filters & {
       inFlight = true
       clearTimeout(timer)
       try {
-        const results = await cricketApi.list(controller.signal, offset, PAGE_SIZE + 1, { q, status, format, liveFirst: true })
+        const results = await cricketApi.list(controller.signal, offset, PAGE_SIZE + 1, {
+          q, status, format, liveFirst: true, simulated: source ? source === 'simulated' : undefined,
+        })
         if (!controller.signal.aborted) {
           setMatches(results)
           setError('')
@@ -72,10 +87,10 @@ function MatchResults({ q, status, format, page, onPage, clear }: Filters & {
       clearTimeout(timer)
       document.removeEventListener('visibilitychange', visibilityChanged)
     }
-  }, [offset, page, q, status, format, revision])
+  }, [offset, page, q, status, format, source, revision])
 
   const visible = matches?.slice(0, PAGE_SIZE)
-  const filtered = Boolean(q || status || format)
+  const filtered = Boolean(q || status || format || source)
   return <>
     {loading && <p className="panel match-feedback" role="status">Loading matches…</p>}
     {error && <div className="panel match-feedback">
@@ -91,11 +106,17 @@ function MatchResults({ q, status, format, page, onPage, clear }: Filters & {
       <p>{filtered ? 'Try another team or venue, or clear the filters.' : 'Fixtures and scores will appear here when matches are scheduled.'}</p>
       {filtered && <button className="button button-outline" onClick={clear}>Clear filters</button>}
     </div>}
-    {groups.map(group => {
-      const items = visible?.filter(match => match.status === group)
-      return items?.length ? <section className="match-group" key={group}>
-        <h3>{statuses[group]}</h3>
-        <div className="match-grid">{items.map(match => <MatchCard key={match.id} match={match} />)}</div>
+    {localSources.map(({ simulated, title }) => {
+      const fixtures = visible?.filter(match => match.simulated === simulated)
+      return fixtures?.length ? <section key={title} className="match-group local-match-group">
+        <h3>{title}</h3>
+        {groups.map(group => {
+          const items = fixtures.filter(match => match.status === group)
+          return items.length > 0 && <div key={group} className="match-group">
+            <h4>{statuses[group]}</h4>
+            <div className="match-grid">{items.map(match => <MatchCard key={match.id} match={match} />)}</div>
+          </div>
+        })}
       </section> : null
     })}
     {(page > 1 || (matches?.length ?? 0) > PAGE_SIZE) && <nav className="match-pagination" aria-label="Match pages">
@@ -115,7 +136,7 @@ function MatchSearch({ query, onSearch }: { query: string; onSearch: (q: string)
     onSearch(draft.trim())
   }
   return <form className="match-search" role="search" onSubmit={submit}>
-    <label className="form-field">Team or venue
+    <label className="form-field">Team, series or venue
       <input type="search" value={draft} maxLength={120} onChange={event => setDraft(event.target.value)}
         placeholder="Search fixtures" />
     </label>
@@ -128,6 +149,8 @@ export function MatchCentre() {
   const { state } = useLocation()
   const [params, setParams] = useSearchParams()
   const filters = readFilters(params)
+  const localOnly = filters.source === 'simulated' || filters.source === 'manual'
+  const availableFormats = localOnly ? localFormats : formats
   const heading = useRef<HTMLHeadingElement>(null)
 
   function update(change: Partial<Filters>) {
@@ -135,7 +158,9 @@ export function MatchCentre() {
     const values = new URLSearchParams()
     if (next.q) values.set('q', next.q)
     if (next.status) values.set('status', next.status)
-    if (next.format) values.set('format', next.format)
+    if (next.format && ((next.source !== 'simulated' && next.source !== 'manual') ||
+        localFormats.some(format => format === next.format))) values.set('format', next.format)
+    if (next.source) values.set('source', next.source)
     if (next.page !== 1) values.set('page', String(next.page))
     setParams(values, { preventScrollReset: true })
   }
@@ -146,7 +171,7 @@ export function MatchCentre() {
       <img src={stadium} alt="" fetchPriority="high" />
       <div className="hero-copy">
         <h1 id="match-title">The Match <span>Centre.</span></h1>
-        <p>Your home for live cricket scores and ball-by-ball coverage.</p>
+        <p>Find live cricket, upcoming fixtures and recent results.</p>
         {session.status === 'authenticated' && <Link className="button button-primary hero-button" to="/account/favorites">
           <Bookmark size={17} aria-hidden="true" /> Saved matches
         </Link>}
@@ -161,13 +186,19 @@ export function MatchCentre() {
         <div className="discovery-inputs">
           <MatchSearch query={filters.q} onSearch={q => update({ q })} />
           <label className="form-field">Match format
-            <select value={filters.format ?? ''} onChange={event => {
+            <select value={availableFormats.find(format => format === filters.format) ?? ''} onChange={event => {
               update({ format: formats.find(format => format === event.target.value) })
             }}>
               <option value="">All formats</option>
-              {formats.map(format => <option key={format}>{format}</option>)}
+              {availableFormats.map(format => <option key={format}>{format}</option>)}
             </select>
           </label>
+        </div>
+        <div className="match-filters" role="group" aria-label="Match source">
+          <button className="button button-outline" type="button" aria-pressed={!filters.source}
+            onClick={() => update({ source: undefined })}>All sources</button>
+          {sources.map(({ value, label }) => <button key={value} className="button button-outline" type="button"
+            aria-pressed={filters.source === value} onClick={() => update({ source: value })}>{label}</button>)}
         </div>
         <div className="match-filters" role="group" aria-label="Match status">
           {(['all', ...groups] as const).map(value => <button
@@ -175,9 +206,13 @@ export function MatchCentre() {
             onClick={() => update({ status: value === 'all' ? undefined : value })}>{value === 'all' ? 'All matches' : statuses[value]}</button>)}
         </div>
       </div>
-      <MatchResults key={JSON.stringify(filters)} {...filters}
-        onPage={page => { update({ page }); heading.current?.focus() }}
-        clear={() => { setParams({}); heading.current?.focus() }} />
+      {(!filters.source || filters.source === 'external') && <ExternalMatchResults {...filters} />}
+      {localOnly && filters.format && !localFormats.some(value => value === filters.format) &&
+        <p className="panel match-feedback">This match format is unavailable for the selected source.</p>}
+      {filters.source !== 'external' && (!filters.format || localFormats.some(value => value === filters.format)) &&
+        <MatchResults key={JSON.stringify(filters)} {...filters} format={localFormats.find(value => value === filters.format)}
+          onPage={page => { update({ page }); heading.current?.focus() }}
+          clear={() => { setParams({}); heading.current?.focus() }} />}
     </section>
   </>
 }

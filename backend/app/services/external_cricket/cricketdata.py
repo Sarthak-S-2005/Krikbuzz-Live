@@ -7,9 +7,10 @@ from time import sleep
 from urllib.parse import quote, urlencode, urlsplit
 
 from app.core.config import Settings
-from app.schemas.external_cricket import TERMINAL, Fixture, InningsTotal, ProviderCapabilities, Status
+from app.schemas.external_cricket import TERMINAL, ExternalTeam, Fixture, InningsTotal, ProviderCapabilities, Status
 from app.services.external_cricket.provider import CricketProvider, FixtureBatch, ProviderError, ReserveRequest
 
+CRICKETDATA_ORIGIN = "https://api.cricapi.com/v1"
 MAX_RESPONSE_BYTES = 1024 * 1024
 DEFAULT_RATE_BACKOFF = timedelta(hours=1)
 RETRYABLE = {"timeout", "transport_error", "provider_unavailable"}
@@ -56,16 +57,20 @@ def innings_total(item: dict) -> InningsTotal:
     return InningsTotal(label=label(item.get("inning")), runs=item.get("r"), wickets=item.get("w"), balls=balls)
 
 
-def normalize(row: object) -> Fixture:
-    if not isinstance(row, dict):
-        raise ValueError("Invalid fixture.")
-    start = row.get("dateTimeGMT")
+def gmt_time(start: object) -> datetime:
     if not isinstance(start, str) or ("T" not in start and " " not in start):
         raise ValueError("Missing fixture time.")
     # CricketData documents dateTimeGMT as UTC even when the offset is omitted.
     scheduled_at = datetime.fromisoformat(start)
     if scheduled_at.tzinfo is None:
         scheduled_at = scheduled_at.replace(tzinfo=UTC)
+    return scheduled_at
+
+
+def normalize(row: object) -> Fixture:
+    if not isinstance(row, dict):
+        raise ValueError("Invalid fixture.")
+    scheduled_at = gmt_time(row.get("dateTimeGMT"))
     message = label(row.get("status"))
     status = map_status(row, message)
 
@@ -97,6 +102,33 @@ def normalize(row: object) -> Fixture:
     )
 
 
+def compact_team(value: object) -> ExternalTeam:
+    name = label(value)
+    if not name:
+        raise ValueError("Missing fixture team.")
+    match = re.fullmatch(r"(.+?)\s*\[([A-Za-z0-9-]{1,12})\]", name)
+    return ExternalTeam(name=match[1] if match else name, code=match[2] if match else None)
+
+
+def normalize_compact(row: object) -> Fixture:
+    if not isinstance(row, dict):
+        raise ValueError("Invalid fixture.")
+    teams = (compact_team(row.get("t1")), compact_team(row.get("t2")))
+    kind = row.get("ms")
+    message = label(row.get("status"))
+    status = map_status({"matchStarted": kind == "live", "matchEnded": kind == "result"}, message)
+    if status == "scheduled" and kind != "fixture":
+        status = "unknown"
+    match_format = label(row.get("matchType"))
+    return Fixture(
+        external_id=external_id(row.get("id")), name=f"{teams[0].name} vs {teams[1].name}"[:400], teams=teams,
+        status=status, scheduled_at=gmt_time(row.get("dateTimeGMT")), status_text=message,
+        format=FORMATS.get(match_format.casefold(), match_format) if match_format else None,
+        series_name=label(row.get("series")), result=message if status in TERMINAL else None,
+        team_scores=(label(row.get("t1s")), label(row.get("t2s"))),
+    )
+
+
 def retry_after(value: str | None) -> timedelta:
     if value:
         if re.fullmatch(r"[0-9]{1,9}", value):
@@ -115,7 +147,9 @@ class CricketDataProvider(CricketProvider):
     capabilities = ProviderCapabilities(scorecard="innings_totals")
 
     def __init__(self, settings: Settings):
-        self.base_url = urlsplit(settings.cricket_base_url)
+        if settings.cricket_base_url != CRICKETDATA_ORIGIN:
+            raise ValueError("CricketData credentials require the official v1 API origin.")
+        self.base_url = urlsplit(CRICKETDATA_ORIGIN)
         self.key = settings.cricket_api_key
         self.timeout = settings.cricket_timeout_seconds
         self.max_pages = settings.cricket_max_pages
@@ -197,38 +231,45 @@ class CricketDataProvider(CricketProvider):
         raise AssertionError("The configured request attempts were exhausted.")
 
     def fetch_fixtures(self, reserve_request: ReserveRequest) -> FixtureBatch:
+        # Current Matches is ordered oldest-first in the observed free-tier response.
+        # The compact feed spans both discovery windows in a single bounded response.
+        data, info = self._get("cricScore", reserve_request)
+        if not isinstance(data, list):
+            raise ProviderError("invalid_response")
         fixtures: dict[str, Fixture] = {}
-        offset = 0
-        skipped = False
-        for _ in range(self.max_pages):
+        partial = False
+        for row in data:
             try:
-                data, info = self._get("currentMatches", reserve_request, offset=offset)
+                fixture = normalize_compact(row)
+            except (ValueError, OverflowError):
+                partial = True
+                continue
+            fixtures.setdefault(fixture.external_id, fixture)
+        if partial and not fixtures:
+            raise ProviderError("invalid_response")
+
+        now = datetime.now(UTC)
+        # Prefer live enrichment, then the next scheduled match, then the latest result.
+        live = [row for row in fixtures.values() if row.status == "live"]
+        upcoming = [row for row in fixtures.values() if row.window(now) == "upcoming"]
+        recent = [row for row in fixtures.values() if row.window(now) == "recent"]
+        candidate = (max(live, key=lambda row: row.scheduled_at) if live else
+                     min(upcoming, key=lambda row: row.scheduled_at) if upcoming else
+                     max(recent, key=lambda row: row.scheduled_at) if recent else None)
+        if self._quota_exhausted(info):
+            return FixtureBatch(tuple(fixtures.values()), partial, DEFAULT_RATE_BACKOFF)
+        if candidate and self.max_pages > 1:
+            try:
+                detail = self.fetch_match(candidate.external_id, reserve_request)
             except ProviderError as error:
-                if fixtures and error.code in {"budget_exhausted", "rate_limited"}:
-                    return FixtureBatch(tuple(fixtures.values()), partial=True, retry_after=error.retry_after)
-                raise
-            if not isinstance(data, list):
-                raise ProviderError("invalid_response")
-            count_before = len(fixtures)
-            for row in data:
-                try:
-                    fixture = normalize(row)
-                except (ValueError, OverflowError):
-                    skipped = True
-                    continue
-                fixtures.setdefault(fixture.external_id, fixture)
-            offset += len(data)
-            total = info.get("totalRows")
-            at_end = type(total) is int and total >= 0 and offset >= total
-            exhausted = self._quota_exhausted(info)
-            if at_end or exhausted or not data or len(fixtures) == count_before:
-                if skipped and not fixtures:
-                    raise ProviderError("invalid_response")
-                return FixtureBatch(
-                    tuple(fixtures.values()), partial=skipped or not at_end,
-                    retry_after=DEFAULT_RATE_BACKOFF if exhausted else None,
-                )
-        return FixtureBatch(tuple(fixtures.values()), partial=True)
+                if error.code == "sync_stopped":
+                    raise
+                return FixtureBatch(tuple(fixtures.values()), True, error.retry_after)
+            fixtures[candidate.external_id] = candidate.model_copy(update={
+                "name": detail.name, "venue": detail.venue, "series_id": detail.series_id,
+                "series_name": detail.series_name or candidate.series_name, "scores": detail.scores,
+            })
+        return FixtureBatch(tuple(fixtures.values()), partial)
 
     def fetch_match(self, external_id: str, reserve_request: ReserveRequest) -> Fixture:
         data, _ = self._get("match_info", reserve_request, id=external_id)
@@ -243,7 +284,7 @@ class CricketDataProvider(CricketProvider):
 
 def configured_provider(settings: Settings) -> CricketProvider | None:
     if (settings.cricket_provider == CricketDataProvider.name and settings.cricket_sync_enabled
+            and settings.cricket_base_url == CRICKETDATA_ORIGIN
             and settings.cricket_api_key and settings.cricket_api_key.get_secret_value().strip()):
         return CricketDataProvider(settings)
     return None
-

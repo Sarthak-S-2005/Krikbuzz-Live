@@ -211,3 +211,26 @@
   .discovery-inputs { grid-template-columns: minmax(0, 1fr); }
   .match-toolbar { align-items: flex-start; }
 }
+
+/* Real-world fixture cards and read-only scorecards */
+.external-match-card { align-content: start; }
+.external-match-meta, .external-match-source { display: flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+.external-match-meta { font-size: 0.84rem; }
+.external-match-source { justify-content: space-between; align-items: baseline; border-top: 1px solid var(--stroke); padding-top: 0.6rem; font-size: 0.78rem; }
+.external-match-source a { color: var(--color-accent); }
+.external-teams { display: grid; gap: 0.45rem; }
+.external-teams .match-team-row:not(:has(.team-code)) { grid-template-columns: minmax(0, 1fr) auto; }
+.external-team-score { max-width: min(35vw, 12rem); text-align: end; overflow-wrap: anywhere; }
+.external-result { color: #d8ebe0; overflow-wrap: anywhere; }
+.cricket-stale { color: #f0d8a0; border-color: #6a5f3c; }
+.local-match-group h4 { margin-bottom: 0.6rem; color: var(--muted); font-weight: 650; }
+.external-detail { display: grid; gap: 1rem; }
+.external-detail > .button { justify-self: start; }
+.external-detail .score-header > .external-teams { max-width: 34rem; margin-block: 1.1rem; }
+.external-detail .score-header > .external-match-source { margin-top: 1rem; }
+.external-scorecard { display: grid; gap: 0.8rem; padding: clamp(1rem, 3vw, 1.5rem); min-width: 0; }
+.external-scorecard h2 { font: 700 1.8rem / 1.1 var(--display); }
+.external-table-wrap { overflow-x: auto; }
+.external-table-wrap table { border-collapse: collapse; width: 100%; }
+.external-table-wrap th, .external-table-wrap td { border-bottom: 1px solid var(--stroke); padding: 0.55rem; text-align: end; }
+.external-table-wrap th:first-child { text-align: start; }

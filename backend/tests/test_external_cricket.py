@@ -141,24 +141,39 @@ def test_mock_and_exact_rolling_boundaries():
     assert unknown_finish.window(NOW, NOW - timedelta(hours=1)) == "recent"
 
 
-def test_bounded_pagination_deduplicates_and_reports_truncation(offline_settings, http):
+def compact_row(**values):
+    return {
+        "id": "fixture-1", "t1": "North [NTH]", "t2": "South", "series": "Test series",
+        "dateTimeGMT": "2026-12-21T13:00:00", "ms": "live", "matchType": "test",
+        "t1s": "164/6 (46.3)", "t2s": "", "status": "Stumps",
+        **values,
+    }
+
+
+def test_compact_feed_deduplicates_and_enriches_one_match(offline_settings, http):
     calls, _, replies = http
     replies.extend([
-        (200, envelope([vendor_row()], total=4), {}),
-        (200, envelope([vendor_row(), vendor_row(id="fixture-2")], total=4), {}),
+        (200, envelope([compact_row(), compact_row(), compact_row(id="fixture-2", ms="result")]), {}),
+        (200, envelope(vendor_row()), {}),
     ])
     provider = CricketDataProvider(configured(offline_settings))
     batch = provider.fetch_fixtures(lambda: None)
     assert [fixture.external_id for fixture in batch.fixtures] == ["fixture-1", "fixture-2"]
-    assert batch.partial
-    assert "offset=0" in calls[1][1]
-    assert "offset=1" in calls[3][1]
-    assert not replies
+    match, result = batch.fixtures
+    assert match.venue == "Cricket ground" and match.scores[0].balls == 279
+    assert (match.teams[0].name, match.teams[0].code) == ("North", "NTH")
+    assert match.team_scores == ("164/6 (46.3)", None)
+    assert match.series_name == "Test series" and match.status == "live"
+    assert result.status == "completed" and result.completed_at is None
+    assert match.scheduled_at == datetime(2026, 12, 21, 13, tzinfo=UTC)
+    assert calls[1][1].startswith("/v1/cricScore?")
+    assert calls[3][1].startswith("/v1/match_info?")
+    assert not batch.partial and not replies
 
 
-def test_completed_pages_survive_local_budget_exhaustion(offline_settings, http):
+def test_discovery_survives_enrichment_budget_exhaustion(offline_settings, http):
     _, _, replies = http
-    replies.append((200, envelope([vendor_row()], total=2), {}))
+    replies.append((200, envelope([compact_row()]), {}))
     available_in = timedelta(hours=4)
     reservations = iter([None, ProviderError("budget_exhausted", retry_after=available_in)])
 
@@ -169,6 +184,14 @@ def test_completed_pages_survive_local_budget_exhaustion(offline_settings, http)
     batch = CricketDataProvider(configured(offline_settings)).fetch_fixtures(reserve)
     assert [fixture.external_id for fixture in batch.fixtures] == ["fixture-1"]
     assert batch.partial and batch.retry_after == available_in
+
+
+def test_one_request_budget_and_malformed_compact_rows(offline_settings, http):
+    calls, _, replies = http
+    replies.append((200, envelope([compact_row(), compact_row(id="long", ms="fixture", dateTimeGMT="invalid")]), {}))
+    batch = CricketDataProvider(configured(offline_settings, cricket_max_pages=1)).fetch_fixtures(lambda: None)
+    assert len(calls) == 2 and batch.partial
+    assert batch.fixtures[0].venue is None
 
 
 def test_timeouts_retries_and_rate_limits_are_bounded(offline_settings, http):
@@ -216,6 +239,7 @@ def test_disabled_provider_makes_no_network_or_database_calls(offline_settings, 
         configured(offline_settings, cricket_api_key=None),
         configured(offline_settings, cricket_api_key=SecretStr(" ")),
         configured(offline_settings, cricket_sync_enabled=False),
+        configured(offline_settings, cricket_base_url="https://unapproved.example/v1"),
     ):
         with TestClient(create_app(settings)) as client:
             assert client.app.state.cricket_sync is None
@@ -374,6 +398,9 @@ def test_only_registered_provider_cache_is_readable_and_cannot_be_scored(db_clie
     fixture, = db_client.get(f"{base}/matches?window=live").json()
     assert fixture["source"] == "external" and fixture["provider"] == provider.name
     assert db_client.get(f"{base}/matches/{fixture['id']}").json() == fixture
+    assert len(db_client.get(f"{base}/matches", params={"q": "mock harbour", "format": "t20", "window": "live"}).json()) == 1
+    assert db_client.get(f"{base}/matches", params={"q": "%", "window": "live"}).json() == []
+    assert db_client.get(f"{base}/matches", params={"format": "ODI", "window": "live"}).json() == []
     assert KEY not in db_client.get(f"{base}/status").text
     assert KEY not in json.dumps(fixture)
     with factory() as session:

@@ -27,8 +27,11 @@ def list_matches(
     status: MatchStatus | None = None,
     format: MatchFormat | None = None,
     live_first: bool = False,
+    simulated: bool | None = None,
 ) -> list[MatchView]:
-    return matches.list_matches(session, limit, offset, search=q, status=status, format=format, live_first=live_first)
+    return matches.list_matches(
+        session, limit, offset, search=q, status=status, format=format, live_first=live_first, simulated=simulated,
+    )
 
 
 @router.get("/{match_id}")

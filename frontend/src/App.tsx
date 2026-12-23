@@ -9,6 +9,7 @@ import { AdminMatches } from './pages/AdminMatches'
 import { AdminChat } from './pages/AdminChat'
 import { Leaderboard, UpcomingPredictions } from './pages/Leaderboard'
 import { MatchDetail } from './pages/MatchDetail'
+import { ExternalMatchDetail } from './pages/ExternalMatchDetail'
 import { AuthPage } from './pages/AuthPage'
 import { MatchCentre } from './pages/MatchCentre'
 
@@ -19,6 +20,7 @@ export function App() {
         <Route element={<AppLayout />}>
           <Route index element={<MatchCentre />} />
           <Route path="matches/:matchId" element={<MatchDetail />} />
+          <Route path="real-matches/:matchId" element={<ExternalMatchDetail />} />
           <Route path="leaderboard" element={<Leaderboard />} />
           <Route path="predictions/upcoming" element={<UpcomingPredictions />} />
           <Route element={<ProtectedRoute admin />}>

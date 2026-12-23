@@ -37,6 +37,7 @@ class FixtureDetails(BaseModel):
     status_text: Label | None = None
     result: Label | None = None
     scores: list[InningsTotal] | None = None
+    team_scores: tuple[Label | None, Label | None] | None = None
 
 
 class Fixture(FixtureDetails):

@@ -69,6 +69,14 @@ class CricketSync:
                     continue
                 row = ExternalFixture(provider=self.provider.name, external_id=external_id)
                 session.add(row)
+            details = FixtureDetails.model_validate(fixture.model_dump()).model_dump(mode="json")
+            if row.details and row.scheduled_at == fixture.scheduled_at:
+                for field in ("venue", "series_id"):
+                    if details[field] is None:
+                        details[field] = row.details.get(field)
+                if (row.status in TERMINAL and fixture.status in TERMINAL and details["scores"] is None
+                        and details["team_scores"] == row.details.get("team_scores")):
+                    details["scores"] = row.details.get("scores")
             row.status = fixture.status
             row.scheduled_at = fixture.scheduled_at
             row.completed_at = (fixture.completed_at or row.completed_at) if fixture.status in TERMINAL else None
@@ -77,7 +85,7 @@ class CricketSync:
             elif fixture.status not in TERMINAL:
                 row.last_seen_live_at = None
             row.last_synced_at = now
-            row.details = FixtureDetails.model_validate(fixture.model_dump()).model_dump(mode="json")
+            row.details = details
 
     def run_once(self) -> str:
         with self.factory.begin() as session:
@@ -149,7 +157,10 @@ class CricketSync:
             stale=last_sync is None or self.clock() - last_sync >= self.stale_after,
         )
 
-    def list_fixtures(self, session: Session, window: Window, limit: int, offset: int) -> list[FixtureView]:
+    def list_fixtures(
+        self, session: Session, window: Window, limit: int, offset: int, *,
+        search: str = "", format: str | None = None,
+    ) -> list[FixtureView]:
         now = self.clock()
         fixture = ExternalFixture
         live = fixture.status == "live"
@@ -157,9 +168,17 @@ class CricketSync:
         result_bound = func.coalesce(fixture.completed_at, fixture.last_seen_live_at, fixture.scheduled_at)
         recent = fixture.status.in_(TERMINAL) & result_bound.between(now - WINDOW, now)
         filters = {"all": or_(live, upcoming, recent), "live": live, "upcoming": upcoming, "recent": recent}
+        statement = select(fixture).where(fixture.provider == self.provider.name, filters[window])
+        details = fixture.details
+        if search := search.strip():
+            teams = details["teams"]
+            fields = [details[key].as_string() for key in ("name", "series_name", "venue")]
+            fields.extend(teams[index][key].as_string() for index in (0, 1) for key in ("name", "code"))
+            statement = statement.where(or_(*(field.icontains(search, autoescape=True) for field in fields)))
+        if format is not None:
+            statement = statement.where(func.lower(details["format"].as_string()) == format.lower())
         rows = session.scalars(
-            select(fixture).where(fixture.provider == self.provider.name, filters[window])
-            .order_by(
+            statement.order_by(
                 case((live, 0), (upcoming, 1), else_=2),
                 case((recent, result_bound)).desc().nulls_last(), fixture.scheduled_at, fixture.id,
             ).limit(limit).offset(offset)
@@ -178,4 +197,3 @@ class CricketSync:
             scheduled_at=row.scheduled_at, completed_at=row.completed_at, last_synced_at=row.last_synced_at,
             stale=now - row.last_synced_at >= self.stale_after, **row.details,
         )
-
