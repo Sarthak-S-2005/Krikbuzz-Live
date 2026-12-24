@@ -33,6 +33,7 @@ def offline_settings(jwt_secret):
         _env_file=None,
         database_url=f"postgresql+psycopg://{TEST_ROLE}@127.0.0.1:1/{TEST_DATABASE}",
         jwt_secret=jwt_secret,
+        competition_demo_enabled=False,
         cors_origins=["http://localhost:5173"],
     )
 
@@ -52,7 +53,7 @@ def db_settings(jwt_secret):
     parsed = make_url(url)
     if (parsed.database, parsed.username) != (TEST_DATABASE, TEST_ROLE):
         pytest.fail("Integration tests require the dedicated database and application role.")
-    settings = Settings(_env_file=None, database_url=url, jwt_secret=jwt_secret)
+    settings = Settings(_env_file=None, database_url=url, jwt_secret=jwt_secret, competition_demo_enabled=False)
     engine = database_engine(settings.database_url)
     try:
         with engine.begin() as connection:

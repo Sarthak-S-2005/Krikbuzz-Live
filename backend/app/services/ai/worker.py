@@ -121,7 +121,7 @@ class AIWorker:
         external = claim.attempt == 1 and claim.fresh
         if claim.message_id is not None:
             data = await run_in_threadpool(prepare_assessment, self.factory, claim)
-            return await assess(self.intelligence, data, external=external) if data else None
+            return await assess(self.intelligence, data, external=False) if data else None
         prepared = await run_in_threadpool(prepare_delivery, self.factory, claim)
         if prepared is None:
             return None

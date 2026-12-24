@@ -1,4 +1,4 @@
-import { Bookmark, CalendarDays, Search } from 'lucide-react'
+import { Bookmark, CalendarDays, Radio, Search } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { MatchCard, statuses } from '../components/Cricket'
@@ -172,9 +172,14 @@ export function MatchCentre() {
       <div className="hero-copy">
         <h1 id="match-title">The Match <span>Centre.</span></h1>
         <p>Find live cricket, upcoming fixtures and recent results.</p>
-        {session.status === 'authenticated' && <Link className="button button-primary hero-button" to="/account/favorites">
-          <Bookmark size={17} aria-hidden="true" /> Saved matches
-        </Link>}
+        <div className="hero-actions">
+          <Link className="button button-primary hero-button" to="/matches/demo">
+            <Radio size={17} aria-hidden="true" /> Watch the live demo
+          </Link>
+          {session.status === 'authenticated' && <Link className="button button-outline hero-button" to="/account/favorites">
+            <Bookmark size={17} aria-hidden="true" /> Saved matches
+          </Link>}
+        </div>
       </div>
     </section>
     <section className="matches-section" aria-labelledby="matches-title">

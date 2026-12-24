@@ -19,7 +19,7 @@ export const intelligenceApi = {
   insights: (match: string, signal: AbortSignal, before?: number) =>
     request<Insights>(`${path(match)}/insights${before ? `?before=${before}` : ''}`, { signal }),
   ask: (match: string, token: string, question: string, signal: AbortSignal) =>
-    request<Answer>(`${path(match)}/ask`, {
+    request<Answer>(`${path(match)}/ask/details`, {
       method: 'POST', headers: { ...auth(token), 'Content-Type': 'application/json' },
       body: JSON.stringify({ question }), signal,
     }),

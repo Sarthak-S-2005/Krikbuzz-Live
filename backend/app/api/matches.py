@@ -1,22 +1,29 @@
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from anyio import from_thread
 from fastapi import APIRouter, Depends, Query, Request
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import require_admin
 from app.core.database import DbSession
+from app.models.competition import DemoCycle
 from app.schemas.cricket import (
     MAX_SEQUENCE, DeliveryInput, EventsPage, EventView, MatchAnalytics, MatchFormat,
     MatchInput, MatchStatus, MatchView,
     SimulatorInput, SimulatorView, Snapshot, StartInput, TeamInput, TeamView,
 )
 from app.services import matches
+from app.services.competition import DEMO, ensure_manual
 from app.services.scoring import CricketError
 
 router = APIRouter(prefix="/api/matches", tags=["matches"])
 admin = APIRouter(prefix="/api/admin", tags=["match administration"], dependencies=[Depends(require_admin)])
+
+
+class DemoMatchView(MatchView):
+    id: Literal["demo"]
 
 
 @router.get("")
@@ -28,10 +35,16 @@ def list_matches(
     format: MatchFormat | None = None,
     live_first: bool = False,
     simulated: bool | None = None,
-) -> list[MatchView]:
-    return matches.list_matches(
+) -> list[DemoMatchView | MatchView]:
+    listing = matches.list_matches(
         session, limit, offset, search=q, status=status, format=format, live_first=live_first, simulated=simulated,
     )
+    offsets = dict(session.execute(select(DemoCycle.match_id, DemoCycle.sequence_offset).where(
+        DemoCycle.match_id.in_([item.id for item in listing]),
+    )).all()) if listing else {}
+    return [DemoMatchView.model_validate({
+        **item.model_dump(), "id": DEMO, "last_sequence": offsets[item.id] + item.last_sequence,
+    }) if item.id in offsets else item for item in listing]
 
 
 @router.get("/{match_id}")
@@ -98,22 +111,26 @@ def commit_event(session: Session, request: Request, event) -> EventView:
 @admin.post("/matches/{match_id}/start")
 def start_match(match_id: UUID, data: StartInput, session: DbSession, request: Request) -> EventView:
     match = matches.get_match(session, match_id, write=True)
+    ensure_manual(session, match_id)
     return commit_event(session, request, matches.start_match(session, match, data))
 
 
 @admin.post("/matches/{match_id}/deliveries")
 def submit_delivery(match_id: UUID, data: DeliveryInput, session: DbSession, request: Request) -> EventView:
     match = matches.get_match(session, match_id, write=True)
+    ensure_manual(session, match_id)
     return commit_event(session, request, matches.submit_delivery(session, match, data))
 
 
 @admin.post("/matches/{match_id}/innings")
 def next_innings(match_id: UUID, session: DbSession, request: Request) -> EventView:
     match = matches.get_match(session, match_id, write=True)
+    ensure_manual(session, match_id)
     return commit_event(session, request, matches.next_innings(session, match))
 
 
 def simulator_match_status(match_id: UUID, session: DbSession) -> str:
+    ensure_manual(session, match_id)
     status = matches.get_match(session, match_id).status
     session.rollback()  # Release the read lock and connection before simulator control can wait for a scorer.
     return status

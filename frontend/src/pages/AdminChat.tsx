@@ -48,14 +48,14 @@ function ModerationRoom({ match, token }: { match: string; token: string }) {
     Promise.all([
       engagementApi.adminChat(match, token, controller.signal),
       engagementApi.actions(match, token, controller.signal),
-      cricketApi.snapshot(match, controller.signal),
+      match === 'demo' ? null : cricketApi.snapshot(match, controller.signal),
     ]).then(([page, log, snapshot]) => {
       if (controller.signal.aborted) return
       setMessages(page.messages)
       setMore(page.has_more)
       setActions(log.items)
       setMoreActions(log.has_more)
-      setTitle(`${snapshot.match.home.name} vs ${snapshot.match.away.name}`)
+      setTitle(snapshot ? `${snapshot.match.home.name} vs ${snapshot.match.away.name}` : 'Competition demo')
     }).catch(cause => {
       if (!controller.signal.aborted) setError(errorMessage(cause))
     }).finally(() => {
@@ -123,7 +123,7 @@ function ModerationRoom({ match, token }: { match: string; token: string }) {
 
   return <>
     <div className="match-links"><Link className="back-link" to="/admin">Choose another match</Link>
-      <Link className="back-link" to={`/admin/matches/${match}`}>Match management</Link></div>
+      <Link className="back-link" to={match === 'demo' ? '/matches/demo' : `/admin/matches/${match}`}>{match === 'demo' ? 'Watch the demo' : 'Match management'}</Link></div>
     <h1 className="cricket-title">Chat moderation</h1>
     {title && <p className="match-meta">{title}</p>}
     <button className="button button-outline history-button" disabled={loading || saving || working}

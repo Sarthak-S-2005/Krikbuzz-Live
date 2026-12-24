@@ -137,11 +137,15 @@ def chase_text(innings: dict) -> str:
 
 
 def innings_summary(context: dict, innings: dict, *, highlights: bool = True) -> str:
-    parts = [innings_text(innings), batting_leader([innings]), bowling_leader(innings)]
+    parts = [innings_text(innings), batting_leader([innings]),
+             bowling_leader(innings) or "No bowler was credited with a wicket."]
     if innings["target"] is not None:
         parts.append(chase_text(innings))
-    if highlights and innings["legal_balls"]:
+    recent = [ball for ball in context["recent"] if ball["innings"] == innings["number"]]
+    if highlights and any(ball["dismissal"] or ball["bat_runs"] in (4, 6) for ball in recent):
         parts.append(key_delivery(context, innings["number"]))
+    else:
+        parts.append(f"The innings used {innings['legal_balls']} legal balls.")
     return " ".join(part for part in parts if part)
 
 

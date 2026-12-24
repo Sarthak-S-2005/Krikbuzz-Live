@@ -25,15 +25,15 @@ def insight_view(factory, match_id, before, mode: str) -> Insights:
         if before is not None:
             query = query.where(MatchEvent.sequence < before)
         rows = session.execute(query.order_by(MatchEvent.sequence.desc()).limit(PAGE_SIZE)).all()
-        old = any(work is None for _, work in rows)
+        needs_local = any(work is None or not work.result for _, work in rows)
         names = ({player.id: player.name for team in (match.home, match.away) for player in team.players}
-                 if old else {})
-        first_score = match.innings[0].score["runs"] if old and match.innings else 0
+                 if needs_local else {})
+        first_score = match.innings[0].score["runs"] if needs_local and match.innings else 0
         context = None
         commentary = []
         for event, work in reversed(rows):
-            if work is None:
-                # Historical events remain readable without enqueueing or sending provider requests.
+            if work is None or not work.result:
+                # Ground each line immediately, including deliveries whose optional narration is pending.
                 facts = delivery_facts(event, names)
                 if facts["phase"] == "completed" and context is None:
                     context = context_for(session, match_id)

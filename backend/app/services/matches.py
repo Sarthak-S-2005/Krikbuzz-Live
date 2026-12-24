@@ -5,12 +5,14 @@ from sqlalchemy import case, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, aliased, selectinload
 
+from app.models.competition import DemoCycle
 from app.models.cricket import Innings, Match, MatchEvent, Player, Team
 from app.schemas.cricket import (
     DeliveryInput, EventsPage, EventView, InningsScore, InningsView, MatchInput,
     InningsAnalytics, MatchAnalytics, MatchFormat, MatchStatus, MatchView, OverAnalytics,
     PlayerView, Snapshot, StartInput, TeamInput, TeamView,
 )
+from app.services.overs import settle as settle_over
 from app.services.predictions import settle_predictions
 from app.services.scoring import CricketError, eligible_bowlers, new_score, overs, rate, score_delivery
 
@@ -113,7 +115,10 @@ def list_matches(
     session: Session, limit: int, offset: int, *, search: str = "", status: MatchStatus | None = None,
     format: MatchFormat | None = None, live_first: bool = False, simulated: bool | None = None,
 ) -> list[MatchView]:
-    statement = match_listing()
+    active_demo = select(DemoCycle.match_id).order_by(DemoCycle.sequence_offset.desc()).limit(1).scalar_subquery()
+    statement = match_listing().where(or_(
+        Match.id == active_demo, ~select(DemoCycle.match_id).where(DemoCycle.match_id == Match.id).exists(),
+    )).order_by(case((Match.id == active_demo, 0), else_=1))
     if search := search.strip():
         home, away = aliased(Team), aliased(Team)
         pattern = "%" + search.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
@@ -266,7 +271,7 @@ def submit_delivery(
         settle_predictions(session, match)
 
     match.simulated = match.simulated or simulated
-    return append_event(
+    event = append_event(
         session, match, kind="delivery", submission_id=data.submission_id, striker_id=outcome.striker_id,
         bowler_id=outcome.bowler_id, over_number=outcome.over_number, ball_number=outcome.ball_number,
         bat_runs=data.bat_runs, extra_type=data.extra_type, extra_runs=data.extra_runs, dismissal=data.dismissal,
@@ -277,6 +282,10 @@ def submit_delivery(
             "simulated": match.simulated, "generated": simulated,
         },
     )
+    if score.completed or (outcome.legal and outcome.ball_number == 6):
+        if settle_over(session, event, finished=score.completed):
+            event.data = {**event.data, "leaderboard_changed": True}
+    return event
 
 
 def simulate_step(session: Session, match: Match, rng: Random) -> MatchEvent | None:

@@ -65,7 +65,7 @@ export interface MatchEvent {
   dismissal: Dismissal | null
   dismissed_id: string | null
   legal: boolean | null
-  data: { action?: string; phase?: Phase; runs?: number; wickets?: number; free_hit?: boolean; generated?: boolean }
+  data: { action?: string; phase?: Phase; runs?: number; wickets?: number; free_hit?: boolean; generated?: boolean; leaderboard_changed?: boolean }
   created_at: string
 }
 

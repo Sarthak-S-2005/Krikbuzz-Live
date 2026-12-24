@@ -85,11 +85,11 @@ def muted_until(session: Session, match_id: UUID, fan_id: UUID):
     return expiry if expiry and expiry > session.scalar(select(func.clock_timestamp())) else None
 
 
-def post_message(session: Session, match_id: UUID, fan: User, data: MessageInput) -> dict:
+def post_message(session: Session, match_id: UUID, fan_id: UUID, data: MessageInput) -> dict:
     lock_room(session, match_id, write=True)
     removed, link = removal_join()
     previous = session.execute(select(ChatMessage, removed.id).outerjoin(removed, link).where(
-        ChatMessage.match_id == match_id, ChatMessage.sender_id == fan.id,
+        ChatMessage.match_id == match_id, ChatMessage.sender_id == fan_id,
         ChatMessage.submission_id == data.submission_id,
     )).one_or_none()
     if previous:
@@ -97,18 +97,18 @@ def post_message(session: Session, match_id: UUID, fan: User, data: MessageInput
         if message.body != data.body:
             raise ApiError(409, "submission_conflict", "This submission ID was used for a different message.")
         return {"id": str(message.id), "removed": removal_id is not None}
-    if muted_until(session, match_id, fan.id):
+    if muted_until(session, match_id, fan_id):
         raise ApiError(403, "chat_muted", "You are temporarily muted in this match chat.")
     cutoff = session.scalar(select(func.clock_timestamp())) - RATE_WINDOW
     recent = session.scalars(select(ChatMessage.body).where(
-        ChatMessage.match_id == match_id, ChatMessage.sender_id == fan.id, ChatMessage.created_at >= cutoff,
+        ChatMessage.match_id == match_id, ChatMessage.sender_id == fan_id, ChatMessage.created_at >= cutoff,
     ).limit(RATE_LIMIT)).all()
     if len(recent) >= RATE_LIMIT:
         raise ApiError(429, "chat_rate_limited", "Wait a few seconds before sending another message.",
                        headers={"Retry-After": "10"})
     if data.body in recent:
         raise ApiError(409, "chat_repeated", "You recently sent the same message.")
-    message = ChatMessage(match_id=match_id, sender_id=fan.id, submission_id=data.submission_id, body=data.body)
+    message = ChatMessage(match_id=match_id, sender_id=fan_id, submission_id=data.submission_id, body=data.body)
     session.add(message)
     session.flush()
     return {"id": str(message.id), "removed": False}

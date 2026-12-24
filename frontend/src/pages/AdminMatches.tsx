@@ -166,6 +166,8 @@ export function AdminMatches() {
     </div>
     <section className="match-group">
       <h2>Manage an existing match</h2>
+      {matches.some(match => match.id === 'demo') && <Link className="button button-outline"
+        to="/admin/matches/demo/chat">Moderate demo chat</Link>}
       {!loading && !error && !matches.length && <p className="match-meta">No matches created yet.</p>}
       <div className="match-grid">{matches.map(match => <MatchCard key={match.id} match={match} admin />)}</div>
       {more && <button className="button button-outline history-button" disabled={loading} onClick={loadMore}>Load more matches</button>}

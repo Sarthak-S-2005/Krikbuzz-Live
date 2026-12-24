@@ -44,7 +44,7 @@ def insight(world, match_id, **params):
 
 
 def question(world, match_id, question, auth=None):
-    return world.client.post(f"/api/matches/{match_id}/ask", headers=auth, json={"question": question})
+    return world.client.post(f"/api/matches/{match_id}/ask/details", headers=auth, json={"question": question})
 
 
 def work_rows(world, match_id):
@@ -142,6 +142,9 @@ def test_delayed_provider_never_holds_match_lock_and_work_survives_restart(synth
         assert world.deliver(match_id, bat_runs=1).status_code == 200
         assert world.score(match_id)["innings"][0]["runs"] == 5
         assert not any(row.result for row in work_rows(world, match_id))
+        pending = insight(world, match_id)["commentary"]
+        assert [item["sequence"] for item in pending] == [2, 3]
+        assert all(item["source"] == "local" and item["text"] and "\n" not in item["text"] for item in pending)
     finally:
         release.set()
     wait_for(lambda: all(row.result for row in work_rows(world, match_id)))
@@ -176,15 +179,17 @@ def test_simulator_summaries_and_moderation_review_are_private(synthetic):
     api = f"/api/matches/{match_id}/chat"
     review = f"/api/admin/matches/{match_id}/chat/recommendations"
     harmless = {"body": "That was terrible bowling.", "submission_id": str(uuid4())}
-    flagged = {"body": "I will hurt you.", "submission_id": str(uuid4())}
+    abusive = {"text": "I will hurt you."}
+    flagged = {"body": "See https://example.com and https://example.org.", "submission_id": str(uuid4())}
     assert world.client.post(api, json=harmless, headers=world.fan).status_code == 200
+    assert world.client.post(api, json=abusive, headers=world.fan).status_code == 422
     first = world.client.post(api, json=flagged, headers=world.fan)
     assert first.status_code == 200
     assert world.client.post(api, json=flagged, headers=world.fan).json() == first.json()
     assert world.client.get(review, headers=world.fan).status_code == 403
     assert world.client.get(review).status_code == 401
     results = wait_for(lambda: world.client.get(review, headers=world.admin).json()["items"])
-    assert len(results) == 1 and results[0]["labels"] == ["threat"]
+    assert len(results) == 1 and results[0]["labels"] == ["spam"]
     assert results[0]["message_id"] == first.json()["id"] and results[0]["reviewed_at"] is None
     acknowledge = f"{review}/{results[0]['id']}/review"
     assert world.client.post(acknowledge, headers=world.fan).status_code == 403
@@ -198,7 +203,13 @@ def test_simulator_summaries_and_moderation_review_are_private(synthetic):
     wait_for(lambda: world.score(match_id)["status"] == "completed")
     final = wait_for(lambda: next((row for row in work_rows(world, match_id) if row.result and row.result.get("match")), None))
     assert final.result["source"] == "local"
-    assert len(insight(world, match_id)["summaries"]) == 3
+    summaries = insight(world, match_id)["summaries"]
+    assert len(summaries) == 3
+    for summary in summaries[:2]:
+        line = summary["text"]
+        assert "finished on" in line and ("lead" in line or "No runs off the bat" in line)
+        assert "took" in line or "No bowler was credited" in line
+        assert "legal balls" in line or "in innings" in line
 
 
 def test_historical_deliveries_have_local_analysis_without_backfill(synthetic):

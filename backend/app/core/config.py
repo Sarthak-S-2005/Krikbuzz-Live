@@ -37,6 +37,7 @@ class Settings(DatabaseSettings):
     jwt_secret: Annotated[SecretStr, Field(min_length=43)]
     jwt_ttl_minutes: Annotated[int, Field(ge=1, le=1440)] = 60
     cors_origins: list[str] = []
+    competition_demo_enabled: bool = True
     cricket_provider: Literal["disabled", "cricketdata"] = "disabled"
     cricket_api_key: SecretStr | None = None
     cricket_base_url: str = "https://api.cricapi.com/v1"

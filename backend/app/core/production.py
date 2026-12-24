@@ -29,6 +29,7 @@ class ProductionMiddleware:
         self.auth_total = self.auth_active = 0
         self.auth_reset = 0.0
         self.socket_counts: Counter[str] = Counter()
+        self.competition_counts: Counter[str] = Counter()
         self.socket_total = 0
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -43,21 +44,24 @@ class ProductionMiddleware:
     async def websocket(self, scope: Scope, receive: Receive, send: Send) -> None:
         origins = Headers(scope=scope).getlist("origin")
         address = (scope.get("client") or ("unknown", 0))[0]
+        competition_stream = scope["path"] == "/ws"
+        counts = self.competition_counts if competition_stream else self.socket_counts
+        origin_valid = len(origins) == 1 and origins[0] in self.origins
         if (
-            len(origins) != 1 or origins[0] not in self.origins
+            not (origin_valid or (competition_stream and not origins))
             or self.socket_total >= SOCKETS_TOTAL
-            or self.socket_counts[address] >= SOCKETS_PER_ADDRESS
+            or counts[address] >= (64 if competition_stream else SOCKETS_PER_ADDRESS)
         ):
             await send({"type": "websocket.close", "code": 1008})
             return
-        self.socket_counts[address] += 1
+        counts[address] += 1
         self.socket_total += 1
         try:
             await self.app(scope, receive, send)
         finally:
-            self.socket_counts[address] -= 1
-            if not self.socket_counts[address]:
-                del self.socket_counts[address]
+            counts[address] -= 1
+            if not counts[address]:
+                del counts[address]
             self.socket_total -= 1
 
     async def http(self, scope: Scope, receive: Receive, send: Send) -> None:

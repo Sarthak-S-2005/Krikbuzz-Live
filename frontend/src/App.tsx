@@ -8,7 +8,7 @@ import { AdminMatch } from './pages/AdminMatch'
 import { AdminMatches } from './pages/AdminMatches'
 import { AdminChat } from './pages/AdminChat'
 import { Leaderboard, UpcomingPredictions } from './pages/Leaderboard'
-import { MatchDetail } from './pages/MatchDetail'
+import { CompetitionDemo, MatchDetail } from './pages/MatchDetail'
 import { ExternalMatchDetail } from './pages/ExternalMatchDetail'
 import { AuthPage } from './pages/AuthPage'
 import { MatchCentre } from './pages/MatchCentre'
@@ -28,6 +28,7 @@ export function App() {
           <Route path="teams" element={<EntityDirectory kind="teams" />} />
           <Route path="teams/:entityId" element={<DiscoveryDetail kind="teams" />} />
           <Route path="india" element={<IndiaCricket />} />
+          <Route path="matches/demo" element={<CompetitionDemo />} />
           <Route path="matches/:matchId" element={<MatchDetail />} />
           <Route path="real-matches/:matchId" element={<ExternalMatchDetail />} />
           <Route path="leaderboard" element={<Leaderboard />} />

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 
-export function useCachedCricket<T>(read: (signal: AbortSignal) => Promise<T>, enabled = true) {
+export function useCachedCricket<T>(read: (signal: AbortSignal) => Promise<T>, enabled = true, interval = 30_000) {
   const [data, setData] = useState<T | null>(null)
   const [unavailable, setUnavailable] = useState(false)
   const [revision, setRevision] = useState(0)
@@ -25,7 +25,7 @@ export function useCachedCricket<T>(read: (signal: AbortSignal) => Promise<T>, e
         if (!controller.signal.aborted) setUnavailable(true)
       } finally {
         inFlight = false
-        if (!controller.signal.aborted && !document.hidden) timer = setTimeout(load, 30_000)
+        if (!controller.signal.aborted && !document.hidden) timer = setTimeout(load, interval)
       }
     }
 
@@ -41,7 +41,7 @@ export function useCachedCricket<T>(read: (signal: AbortSignal) => Promise<T>, e
       clearTimeout(timer)
       document.removeEventListener('visibilitychange', visibilityChanged)
     }
-  }, [read, revision, enabled])
+  }, [read, revision, enabled, interval])
 
   return { data, unavailable, retry: () => setRevision(value => value + 1) }
 }

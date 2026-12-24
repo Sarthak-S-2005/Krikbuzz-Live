@@ -9,6 +9,44 @@ Guests can discover fixtures, filter by schedule and format, and read scores, ch
 - `frontend/` is the React and TypeScript client, built with Vite, Tailwind, Lucide and React Router. Frontend tests use Vitest and Testing Library.
 - `compose.yaml` starts Caddy, FastAPI, a migration job and PostgreSQL. `deploy/` contains the PostgreSQL initialization for new volumes.
 
+## Competition demo and test login
+
+Choose **Watch the live demo** on Match Centre or open [the demo](http://127.0.0.1:5173/matches/demo). The exact public ID is `demo`. The simulated competition scorer starts with the API, targets a delivery every two seconds and rolls into another two-over fixture after the result. The public cursor continues across fixtures.
+
+Guests can follow the scoreboard, commentary, chat and standings. Use **Sign up** with a unique address and a disposable 12–128 character password for a fan account. For local QA, an unused address under `example.com` works. Sign in from a second browser session to check replay and chat. Use a separate private account for administration. The CLI below prompts for its password. Keep all passwords and tokens out of screenshots and source control.
+
+See the [architecture](ARCHITECTURE.md) and [acceptance report](docs/batch-7ef-final-acceptance.md) for evidence, provider limits and deployment prerequisites.
+
+### Official competition API
+
+Replace `{id}` with `demo` or a local match UUID. Send JSON with `Content-Type: application/json`. Protected calls use `Authorization: Bearer <token>`. The external cricket cache uses its own fixture IDs and routes.
+
+| Method and route | Input and result |
+| --- | --- |
+| `GET /api/health` | Public. Returns `{"status":"ok"}`. |
+| `POST /api/auth/signup` | Send `name`, `email` and `password` for a fan account. Returns `token` and `user`. |
+| `POST /api/auth/login` | Send `email` and `password`. Returns `token` and `user`. |
+| `GET /api/matches` | Public array with the competition fixture listed as `id: "demo"`. |
+| `GET /api/matches/{id}/balls?since=0` | Returns `{"balls":[...]}` in ascending order through the committed head at request time. |
+| `WS /ws?matchId=demo&since=0` | Each delivery includes `type: "ball"`, an increasing integer `seq`, `innings`, `over`, `ball`, runs, extras, legality and score. |
+| `POST /api/matches/{id}/predictions` | Fan. Example `{"innings":2,"over":2,"bucket":"6-10"}`. Innings and overs start at 1. Choose `0-5`, `6-10` or `11+`. |
+| `GET /api/matches/{id}/leaderboard` | Public ranked points in `leaderboard` and `has_more`. Page with `limit` and `offset`. |
+| `POST /api/matches/{id}/chat` | Fan. Send `{"text":"That was well bowled."}`. The original `body` and optional `submission_id` also work. |
+| `POST /api/matches/{id}/ask` | Signed-in user. Send `{"question":"What is the current score?"}` for `{"answer":"..."}`. The UI uses `/ask/details` for source and sequence. |
+| `POST /api/matches/{id}/simulate` | Admin. An empty request starts an eligible match. On `demo` this reports the automatic scorer. Ordinary fixtures also accept simulator controls. |
+
+Read `GET /api/matches/demo` for `current_match_id` and the latest `seq`. Subscribe with that cursor to follow new balls. On reconnect use the last applied **ball seq**. Omitting `since` starts at the head. Zero requests every retained delivery. State changes can leave gaps. Ignore heartbeats and refresh the standings on a `leaderboard` frame. The scorecard's original `sequence` is local to the fixture.
+
+The first attempt locks an over, including a wide or no-ball. Runs include extras. An exact prediction earns 10 points, an adjacent one 3 and the far bucket 0. A repeat of the same prediction before lock is safe. Switching buckets returns HTTP 409. Demo points accumulate across cycles. Winner picks use the original separate leaderboard.
+
+### Status, AI usage and limits
+
+M1–M5 have local contract and integration evidence. M6 has local and mocked evidence. M7 has focused desktop and mobile coverage. G2 innings reports cover batting, bowling and a delivery highlight or legal-ball count. Multi-instance scaling, push, voice and PWA support remain deferred.
+
+During Batch 7E/7F, OpenAI Codex assisted with the contract audit, implementation, tests and documentation. The app ran with `AI_PROVIDERS=local`. Grounded templates, deterministic analytics and rule-based moderation supplied the observed results. Synthetic provider responses exercised the adapters and failure paths. Live Gemini and Groq verification remains open. The coding assistant operates separately from runtime cricket intelligence.
+
+Production defaults keep `CRICKET_PROVIDER=disabled`, `CRICKET_SYNC_ENABLED=false` and `CRICKET_ADVANCED_FEEDS=[]`. The private cache and discovery pages remain available subject to freshness checks. Verify public display rights before enabling synchronization. Review database growth and replay cost regularly. The continuously scored demo retains every cycle.
+
 ## Local setup
 
 Run these commands from Windows CMD at the repository root with Python 3.13, Node.js 24 or newer and PostgreSQL available.
@@ -61,6 +99,7 @@ venv\Scripts\python.exe -c "from getpass import getpass, GetPassWarning; from pa
 
 | Variable | Purpose |
 | --- | --- |
+| `COMPETITION_DEMO_ENABLED` | Defaults to `true`. Disable for isolated fixture tests. |
 | `APP_ENV` | Defaults to `development`. The Compose backend uses `production`. |
 | `DATABASE_URL` | `postgresql+psycopg://krikbuzz_app:<password>@localhost:5432/krikbuzz_live` |
 | `TEST_DATABASE_URL` | Same format with database `krikbuzz_live_test`. Leave blank to skip database integration tests. |
@@ -68,7 +107,7 @@ venv\Scripts\python.exe -c "from getpass import getpass, GetPassWarning; from pa
 | `JWT_TTL_MINUTES` | Access token lifetime, 60 minutes by default. |
 | `CORS_ORIGINS` | JSON array of permitted HTTP(S) origins. Use `[]` for a same-origin setup. |
 
-Apply the app database migration and confirm that its revision is current. Revision `0002` adds the cricket tables after `0001`. Revisions `0003` and `0004` add fan engagement and cricket intelligence. Revision `0005` adds match favorites. The forward migrations preserve existing data. The first command checks the configured test database and role. Validate the isolated downgrade and re-upgrade before applying the forward migration to the application database.
+Apply the app database migration and confirm that its revision is current. Revision `0002` adds the cricket tables after `0001`. Revisions `0003` and `0004` add fan engagement and cricket intelligence. Revision `0005` adds match favorites. Revisions 0006 and 0007 add the CricketData cache. Revision 0008 adds demo cycles and over predictions. The forward migrations preserve existing data. The first command checks the configured test database and role. Validate the isolated downgrade and re-upgrade before applying the forward migration to the application database.
 
 ```cmd
 venv\Scripts\python.exe -c "from dotenv import dotenv_values; from psycopg import connect; url=dotenv_values('.env')['TEST_DATABASE_URL'].replace('postgresql+psycopg://','postgresql://',1); db=connect(url,connect_timeout=5); assert db.execute('SELECT current_database(), current_user').fetchone()==('krikbuzz_live_test','krikbuzz_app'); db.close(); print('krikbuzz_live_test connection OK')"
@@ -94,7 +133,7 @@ npm --prefix frontend run dev
 start "" http://localhost:5173
 ```
 
-Vite forwards `/api` and upgrades `/ws` connections to FastAPI at `http://127.0.0.1:8000`. The liveness endpoint `GET /api/health` returns `{"status":"ok"}`. The readiness endpoint `GET /api/ready` checks database connectivity, the Alembic head and the AI worker, and returns HTTP 503 when unavailable. Signup, login and session restoration use `/api/auth/signup`, `/api/auth/login` and `/api/auth/me`.
+Vite forwards `/api` and upgrades `/ws` connections to FastAPI at `http://127.0.0.1:8000`. The liveness endpoint `GET /api/health` returns `{"status":"ok"}`. The readiness endpoint `GET /api/ready` checks database connectivity, the Alembic head, the AI worker and a recent delivery when the demo is enabled, and returns HTTP 503 when unavailable. Signup, login and session restoration use `/api/auth/signup`, `/api/auth/login` and `/api/auth/me`.
 
 ### Create an administrator
 
@@ -124,7 +163,7 @@ pushd backend
 popd
 ```
 
-The command creates one scheduled, two-over fixture between Harbour Hawks and Summit Strikers with synthetic lineups. Repeating the command returns the same fixture and preserves its score. Select those teams in **Manage matches** to schedule a fresh demo with the same lineups. The application starts without seeding demo data. The seed test runs in a rolled-back transaction on the dedicated test database.
+The command creates one scheduled, two-over fixture between Harbour Hawks and Summit Strikers with synthetic lineups. Repeating the command returns the same fixture and preserves its score. Select those teams in **Manage matches** to schedule a fresh demo with the same lineups. This optional fixture has its own UUID. The competition demo starts automatically. The seed test runs in a rolled-back transaction on the dedicated test database.
 
 ### Browser demo
 
@@ -137,7 +176,7 @@ All public routes work without a token. The administrator routes require an exis
 | Method and route | Behavior |
 | --- | --- |
 | `GET /api/matches?limit=30&offset=0` | Browse fixtures in descending scheduled order with a stable ID tie-break. |
-| `GET /api/matches/{id}` | Match and scorecards with the most recent 40 stream events. |
+| `GET /api/matches/{id}` | UUIDs return the match and scorecards with the 40 latest events. The demo alias returns the active UUID and global cursor. |
 | `GET /api/matches/{id}/scorecard` | Current match and both innings scorecards. |
 | `GET /api/matches/{id}/events?since=0&limit=100` | Event sequences greater than `since`, in ascending order, with `next_since` and `has_more`. The limit is 200. Use `before` in place of `since` to fetch a bounded ascending page immediately preceding a known sequence. |
 | `GET /api/admin/teams`, `POST /api/admin/teams` | List lineups or create a team and its ordered players. |
@@ -186,6 +225,9 @@ Sequences are contiguous per match across match-start, innings-start and deliver
 | `0003` | Predictions, chat messages and moderation actions |
 | `0004` | Durable commentary, summary and advisory moderation work |
 | `0005` | Per-account match favorites |
+| `0006` | External fixtures, budget and sync state |
+| `0007` | Cached external fixture details |
+| `0008` | Durable competition cycles and per-over predictions |
 
 ## Testing
 
@@ -280,8 +322,8 @@ Verify the restored fixtures, match scores and account inventory before cutover.
 
 - Production requires an HTTPS origin, explicit database credentials and a generated JWT secret. Interactive API schema routes are disabled. HTTPS, CSP and response security headers are set at Caddy. API responses prevent caching. Clients receive generic messages for unexpected API errors.
 - Bearer tokens expire after 60 minutes by default and live in session storage. Logout clears the browser copy. A previously issued token can still be used until expiry or signing-key rotation. Role and account existence are checked on protected requests.
-- The public WebSockets provide read-only scores, chat and insights. Production upgrades require a permitted browser origin. Caddy and the API bound request handling. The API caps request bodies at 64 KiB, receives WebSocket messages up to 4 KiB under the supplied Uvicorn command, and caps live sockets at 24 per client address and 240 overall. Login and signup share a 12-per-address and 120-per-process one-minute budget, plus a four-request concurrency cap. Existing fan chat and Ask the Match limits still apply. No cross-instance rate or session state is coordinated.
-- PostgreSQL restores committed scores, chat history and insight jobs after a restart. Abandoned AI claims become available after the 75-second lease and are retried locally. A simulator task is process-local. Start it explicitly from the persisted score after a restart. The current deployment supports one API process. Shared simulator ownership, rate limiting and stream routing need coordination before scaling horizontally.
+- The public WebSockets provide read-only scores, chat and insights. Production checks browser origins. The competition feed also accepts clients that omit Origin. Caddy and the API bound request handling. The API caps request bodies at 64 KiB, receives WebSocket messages up to 4 KiB under the supplied Uvicorn command, and caps live sockets at 240 overall. Each address has separate budgets of 64 competition sockets and 24 scorecard, chat and insights sockets. Login and signup share a 12-per-address and 120-per-process one-minute budget, plus a four-request concurrency cap. Existing fan chat and Ask the Match limits still apply. No cross-instance rate or session state is coordinated.
+- PostgreSQL restores committed scores, chat history and insight jobs after a restart. Abandoned AI claims become available after the 75-second lease and are retried locally. Admin-started simulations require an explicit restart. The competition demo resumes automatically under a database lock. The current deployment supports one API process. Shared simulator ownership, rate limiting and stream routing need coordination before scaling horizontally.
 - Future work includes coordinated multi-worker operation, central metrics and alerting, background notifications for saved matches and additional cricket rule variants.
 
 ## Batch 3 fan engagement
@@ -298,7 +340,7 @@ The leaderboard ranks fans with at least one settled prediction by points descen
 
 ### Match chat and moderation
 
-Each match owns a public chat history and a separate read-only stream. A fan writes through the authenticated REST endpoint. The server takes the sender from the existing authenticated account and generates the timestamp. Messages contain 1–500 Unicode characters after trimming. React renders the body as plain text. The server rejects empty or invalid text, limits each fan to five accepted messages per room in any rolling ten seconds and rejects repeated identical text in that window. A client-generated submission UUID is unique per fan and room. Reusing it with the same text returns the same message ID, including removal status.
+Each match owns a public chat history and a separate read-only stream. A fan writes through the authenticated REST endpoint. The server takes the sender from the existing authenticated account and generates the timestamp. Messages contain 1–500 Unicode characters after trimming. React renders the body as plain text. The server rejects empty or invalid text, limits each fan to five accepted messages per room in any rolling ten seconds and rejects repeated identical text in that window. The submission UUID is unique per fan and room. The server supplies one if omitted. Reusing it with the same text returns the same message ID, including removal status.
 
 A PostgreSQL transaction lock scoped to the room serializes message and moderation writes independently of scoring. These writes share a sequence and wake chat subscribers after commit. Sequence values are decimal strings to preserve precision in JavaScript. Values increase within a room and may have gaps. The first history response contains up to 40 visible messages in ascending order and the room cursor from the same database read. Use `before` for earlier history.
 
@@ -377,19 +419,19 @@ The backend HTTP client uses the fixed Gemini and Groq endpoints with authentica
 
 Revision `0004` adds `ai_work`, with separate, unique foreign-key references to a committed delivery or chat message in the same match. PostgreSQL triggers record work alongside the source insert. Scoring or chat rollback also rolls back its work record. A single background consumer claims a row with a short transaction, releases the claim lock, reads the necessary committed data in a repeatable-read transaction, then closes that transaction before doing provider work. The consumer persists one result per source only after checking its claim attempt. An expired lease is reclaimed after restart. Recovered or older jobs use local analysis, which avoids repeated paid calls. Historical deliveries are read locally on demand and do not enter the provider queue.
 
-A delivery uses the score recorded at its own sequence. The final delivery of each innings records its summary, and the final match delivery also records the match summary. These summaries include recorded totals, leaders and relevant recent events. The model can select among vetted wording and highlight options. Scores, results and event claims are built by the application. The existing timeline remains the authoritative ball history. A separate `/ws/insights/{id}` stream carries the latest 40 commentary entries and summary snapshot. Reconnection replaces that window by stable delivery sequence, and earlier history comes from bounded REST pages. The score and chat WebSockets keep their respective protocols.
+A delivery uses the score recorded at its own sequence. Pending commentary renders immediately from local facts. Innings summaries include batting, bowling and a recorded key delivery or legal-ball count. The final delivery of each innings records its summary, and the final match delivery also records the match summary. These summaries include recorded totals, leaders and relevant recent events. The model can select among vetted wording and highlight options. Scores, results and event claims are built by the application. The existing timeline remains the authoritative ball history. A separate `/ws/insights/{id}` stream carries the latest 40 commentary entries and summary snapshot. Reconnection replaces that window by stable delivery sequence, and earlier history comes from bounded REST pages. The score and chat WebSockets keep their respective protocols.
 
 ### Assistant and moderation
 
 Ask the Match requires an authenticated session and accepts a single question of 3–320 characters. It reads the selected match only. Straightforward topics such as the chase, previous over and player figures use deterministic answers. For an unfamiliar phrasing, a configured provider may select an approved topic. The server then formats the relevant match facts. Provider text is never displayed directly. There are no tools or state-changing actions. The server neither stores nor forwards a conversation history. Each account can submit six questions per minute and one at a time. The frontend displays up to five recent answers in the current view.
 
-Chat recommendations are advisory. Local checks look for defined patterns of abuse, harassment, hate, threats, spam or repeated disruption. Ordinary sporting criticism remains visible. Optional external classification receives only the bounded chat text with common contact details and links redacted. Messages matching credential patterns stay local. Provider responses must use the closed label schema. Local signals remain available through an outage. Recommendations are private to administrators, who can mark them reviewed or use the existing reasoned removal and mute controls. A recommendation cannot hide a message or sanction an account automatically.
+Local checks and the optional classifier block threats, abuse, hate and harassment with HTTP 422 before persistence. Spam and disruption recommendations remain advisory. Local checks look for defined patterns of abuse, harassment, hate, threats, spam or repeated disruption. Ordinary sporting criticism remains visible. Optional external classification receives only the bounded chat text with common contact details and links redacted. Messages matching credential patterns stay local. Provider responses must use the closed label schema. Local signals remain available through an outage. Recommendations are private to administrators, who can mark them reviewed or use the existing reasoned removal and mute controls. A recommendation cannot hide a message or sanction an account automatically.
 
 | Operation | Access |
 | --- | --- |
 | `GET /api/ai/status` | Public availability |
 | `GET /api/matches/{id}/insights?before={sequence}` | Public commentary and summaries |
-| `POST /api/matches/{id}/ask` with `{"question":"..."}` | Authenticated question |
+| `POST /api/matches/{id}/ask/details` with `{"question":"..."}` | Authenticated question |
 | `GET /api/admin/matches/{id}/chat/recommendations?before={id}` | Administrator review list |
 | `POST /api/admin/matches/{id}/chat/recommendations/{id}/review` | Administrator acknowledgement |
 | `/ws/insights/{id}` | Public read-only snapshot, subject to the origin allowlist |
@@ -413,7 +455,7 @@ Provider tests use mocked HTTP replies. Verify each configured account and model
 
 ### Limitations
 
-The local assistant covers supported cricket topics and the latest 32 deliveries. Highlights describe recorded incidents. The application does not infer an unrecorded turning point or predict a live winner. External models choose from grounded responses and wording rather than generating unrestricted match reports. Local moderation patterns are advisory and can miss obfuscated content or other languages. Redaction is heuristic, so review provider data-handling terms before enabling external moderation.
+The local assistant covers supported cricket topics and the latest 32 deliveries. Highlights describe recorded incidents. The application does not infer an unrecorded turning point or predict a live winner. External models choose from grounded responses and wording rather than generating unrestricted match reports. Local moderation patterns can miss obfuscated content or other languages. Redaction is heuristic, so review provider data-handling terms before enabling external moderation.
 
 Ask limits, provider quotas and fast notification are per process in the documented single-worker deployment. The worker bounds active processing rather than dropping committed work, so the durable backlog can grow during a long outage or sustained write load. Its older jobs are handled locally. There is no automatic work or moderation retention policy. Measure production load before adding capacity, and coordinate provider quotas and scoring simulator ownership before scaling workers.
 
@@ -475,4 +517,4 @@ Use Live Scores, Schedule, Results, Series, Teams and India Cricket from the mai
 
 ## Batch 7D international discovery and match hub
 
-The global ticker prioritizes live cricket and then international fixtures within each match status, with space for upcoming matches and recent results. External match pages have linkable information, scorecard, squads, overs, graphs, highlights, commentary and statistics views. Advanced sections depend on authorized CricketData coverage and stay unavailable until their data is cached. The primary development database is at revision `0007`. See the [Batch 7D report](docs/batch-7d.md) for private launch, provider limits and validation.
+The global ticker prioritizes live cricket and then international fixtures within each match status, with space for upcoming matches and recent results. External match pages have linkable information, scorecard, squads, overs, graphs, highlights, commentary and statistics views. Advanced sections depend on authorized CricketData coverage and stay unavailable until their data is cached. Batch 7D used revision `0007`. See the [Batch 7D report](docs/batch-7d.md) for private launch, provider limits and validation.

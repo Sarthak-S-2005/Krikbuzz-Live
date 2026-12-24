@@ -501,7 +501,11 @@ def test_migration_downgrade_upgrade_in_rolled_back_transaction(db_client):
         config = Config(Path(__file__).resolve().parents[1] / "alembic.ini")
         config.attributes["connection"] = connection
         external_tables = {"external_cricket_fixtures", "external_cricket_sync"}
-        assert connection.scalar(text("select version_num from alembic_version")) == "0007"
+        assert connection.scalar(text("select version_num from alembic_version")) == "0008"
+        competition_tables = {"demo_cycles", "over_predictions"}
+        assert competition_tables <= set(inspect(connection).get_table_names())
+        command.downgrade(config, "0007")
+        assert competition_tables.isdisjoint(inspect(connection).get_table_names())
         assert "external_cricket_details" in inspect(connection).get_table_names()
         command.downgrade(config, "0006")
         assert "external_cricket_details" not in inspect(connection).get_table_names()

@@ -17,6 +17,8 @@ from app.models.engagement import ChatModeration
 from app.models.user import User
 from app.schemas.engagement import MessageInput, ModerationInput, RestrictionInput
 from app.services import chat
+from app.services.ai.moderation import BLOCKED_LABELS, assess
+from app.services.competition import chat_room
 from app.services.live import HEARTBEAT_INTERVAL, POLL_INTERVAL, send
 
 router = APIRouter()
@@ -24,12 +26,13 @@ MAX_CURSOR = 2**63 - 1
 
 
 @router.get("/api/matches/{match_id}/chat")
-def chat_history(match_id: UUID, session: DbSession, before: int | None = Query(None, ge=1, le=MAX_CURSOR)):
-    return chat.history(session, match_id, before)
+def chat_history(match_id: str, session: DbSession, before: int | None = Query(None, ge=1, le=MAX_CURSOR)):
+    return chat.history(session, chat_room(session, match_id), before)
 
 
 @router.get("/api/matches/{match_id}/chat/me")
-def chat_status(match_id: UUID, fan: FanUser, session: DbSession):
+def chat_status(match_id: str, fan: FanUser, session: DbSession):
+    match_id = chat_room(session, match_id)
     chat.lock_room(session, match_id)
     return {"muted_until": chat.muted_until(session, match_id, fan.id)}
 
@@ -41,17 +44,32 @@ def commit_change(session: DbSession, request: Request, match_id: UUID, result: 
 
 
 @router.post("/api/matches/{match_id}/chat")
-def send_message(match_id: UUID, data: MessageInput, fan: FanUser, session: DbSession, request: Request):
-    return commit_change(session, request, match_id, chat.post_message(session, match_id, fan, data))
+async def send_message(match_id: str, data: MessageInput, fan: FanUser, session: DbSession, request: Request):
+    fan_id = fan.id
+    room = await run_in_threadpool(chat_room, session, match_id)
+    await run_in_threadpool(session.rollback)
+    intelligence = request.app.state.intelligence
+    moderation_input = (data.body, [], False)
+    assessment = await assess(intelligence, moderation_input, external=False)
+    if BLOCKED_LABELS.isdisjoint(assessment["labels"]) and intelligence.config.ai_external_moderation:
+        assessment = await assess(intelligence, moderation_input, external=True)
+    if not BLOCKED_LABELS.isdisjoint(assessment["labels"]):
+        raise ApiError(422, "chat_abusive", "This message violates the match chat rules.")
+
+    def publish():
+        return commit_change(session, request, room, chat.post_message(session, room, fan_id, data))
+
+    return await run_in_threadpool(publish)
 
 
 @router.get("/api/admin/matches/{match_id}/chat", dependencies=[Depends(require_admin)])
-def moderation_history(match_id: UUID, session: DbSession, before: int | None = Query(None, ge=1, le=MAX_CURSOR)):
-    return chat.history(session, match_id, before, admin=True)
+def moderation_history(match_id: str, session: DbSession, before: int | None = Query(None, ge=1, le=MAX_CURSOR)):
+    return chat.history(session, chat_room(session, match_id), before, admin=True)
 
 
 @router.get("/api/admin/matches/{match_id}/chat/actions", dependencies=[Depends(require_admin)])
-def moderation_actions(match_id: UUID, session: DbSession, before: int | None = Query(None, ge=1, le=MAX_CURSOR)):
+def moderation_actions(match_id: str, session: DbSession, before: int | None = Query(None, ge=1, le=MAX_CURSOR)):
+    match_id = chat_room(session, match_id)
     chat.lock_room(session, match_id)
     query = select(ChatModeration).where(ChatModeration.match_id == match_id)
     if before is not None:
@@ -63,18 +81,25 @@ def moderation_actions(match_id: UUID, session: DbSession, before: int | None = 
 
 @router.post("/api/admin/matches/{match_id}/chat/messages/{message_id}/remove")
 def remove_message(
-    match_id: UUID, data: ModerationInput, session: DbSession, request: Request,
+    match_id: str, data: ModerationInput, session: DbSession, request: Request,
     message_id: Annotated[int, Path(ge=1, le=MAX_CURSOR)], admin: Annotated[User, Depends(require_admin)],
 ):
+    match_id = chat_room(session, match_id)
     return commit_change(session, request, match_id, chat.remove_message(session, match_id, message_id, admin, data))
 
 
 @router.post("/api/admin/matches/{match_id}/chat/fans/{fan_id}")
 def restrict_fan(
-    match_id: UUID, fan_id: UUID, data: RestrictionInput, session: DbSession, request: Request,
+    match_id: str, fan_id: UUID, data: RestrictionInput, session: DbSession, request: Request,
     admin: Annotated[User, Depends(require_admin)],
 ):
+    match_id = chat_room(session, match_id)
     return commit_change(session, request, match_id, chat.restrict_fan(session, match_id, fan_id, admin, data))
+
+
+def resolve_room(factory, match_id):
+    with factory() as session:
+        return chat_room(session, match_id)
 
 
 def initial_head(factory, match_id):
@@ -128,10 +153,7 @@ async def chat_socket(socket: WebSocket, match_id: str):
         return
     await socket.accept()
     try:
-        try:
-            room = UUID(match_id)
-        except ValueError:
-            raise ApiError(422, "invalid_match_id", "Enter a valid match ID.") from None
+        room = await run_in_threadpool(resolve_room, socket.app.state.session_factory, match_id)
         value = socket.query_params.get("since")
         if value is not None and (
             len(value) > 19 or not value.isascii() or not value.isdecimal() or int(value) > MAX_CURSOR

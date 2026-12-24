@@ -87,7 +87,7 @@ test('fans can submit a suggested question, see pending and retry with a local a
   let resolve!: (value: Response) => void
   let attempts = 0
   const fetcher = mock(url => {
-    if (!url.endsWith('/ask')) return
+    if (!url.endsWith('/ask/details')) return
     attempts++
     if (attempts === 1) return new Promise<Response>(finish => { resolve = finish })
     return { answer: 'Hawks have 4/0 from 0.1 overs. <b>Plain text.</b>', sequence: 2, source: 'local', simulated: true, topic: 'innings' }
@@ -104,7 +104,7 @@ test('fans can submit a suggested question, see pending and retry with a local a
   const answer = await screen.findByText(/Hawks have 4\/0 from 0.1 overs/)
   expect(answer.querySelector('b')).toBeNull()
   expect(screen.getByText(/Local analysis.*Simulated fixture/)).toBeInTheDocument()
-  expect(fetcher.mock.calls.find(([url]) => String(url).endsWith('/ask'))?.[1])
+  expect(fetcher.mock.calls.find(([url]) => String(url).endsWith('/ask/details'))?.[1])
     .toMatchObject({ headers: { Authorization: 'Bearer fixture-token' } })
 })
 

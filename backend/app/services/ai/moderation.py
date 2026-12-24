@@ -9,7 +9,8 @@ from sqlalchemy import select
 from app.models.engagement import ChatMessage, ChatModeration
 
 Labels = Literal["harassment", "abuse", "hate", "threat", "spam", "disruption"]
-POLICY_VERSION = "1"
+POLICY_VERSION = "2"
+BLOCKED_LABELS = {"threat", "abuse", "harassment", "hate"}
 URL = re.compile(r"(?i)\b(?:https?://|www\.)\S+")
 CONTACT = re.compile(r"(?i)[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?<!\w)@[\w.]{2,}|(?<!\d)(?:\+?\d[ .()-]?){7,}(?!\d)")
 SENSITIVE = re.compile(
@@ -19,7 +20,7 @@ SENSITIVE = re.compile(
 PATTERNS = {
     "threat": re.compile(r"\b(?:i(?: will|'ll)|we(?: will|'ll)|going to)\s+(?:kill|hurt|attack|stab|shoot)\s+(?:you|them|him|her)\b"),
     "harassment": re.compile(r"\b(?:you (?:are|re) (?:worthless|a piece of)|nobody wants you here|go hurt yourself)\b"),
-    "abuse": re.compile(r"\b(?:shut the fuck up|fuck you|you (?:fucking|stupid) (?:idiot|moron))\b"),
+    "abuse": re.compile(r"\b(?:shut the fuck up|fuck you|you(?: are|\'re)? (?:an? )?(?:(?:fucking|stupid) )?(?:idiot|moron))\b"),
     "hate": re.compile(r"\b(?:all|those)\s+(?:immigrants|muslims|jews|hindus|christians|gay people|trans people)\s+"
                        r"(?:are (?:vermin|subhuman)|should (?:die|be killed))\b"),
 }

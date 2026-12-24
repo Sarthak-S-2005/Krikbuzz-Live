@@ -1,3 +1,4 @@
+import asyncio
 from uuid import uuid4
 
 import pytest
@@ -6,7 +7,7 @@ from pydantic import ValidationError
 from starlette.websockets import WebSocketDisconnect
 
 from app.core.config import Settings
-from app.core.production import AUTH_PER_ADDRESS, BODY_BYTES
+from app.core.production import AUTH_PER_ADDRESS, BODY_BYTES, ProductionMiddleware
 from app.main import create_app
 
 ORIGIN = "https://score.example.test"
@@ -67,6 +68,31 @@ def test_production_bounds_request_bodies_and_authentication_attempts(production
     limited = production_client.post("/api/auth/login", json={}, headers={"X-Forwarded-For": "192.0.2.1"})
     assert limited.status_code == 429
     assert int(limited.headers["Retry-After"]) > 0
+
+
+def test_official_stream_has_an_independent_address_budget():
+    frames = []
+
+    async def accepted(scope, receive, send):
+        await send({"type": "websocket.accept"})
+
+    async def capture(frame):
+        frames.append(frame["type"])
+
+    async def exercise():
+        policy = ProductionMiddleware(accepted, origins={ORIGIN})
+        address = "127.0.0.1"
+        policy.competition_counts[address] = policy.socket_total = 50
+        scope = {"type": "websocket", "client": (address, 3000), "headers": [(b"origin", ORIGIN.encode())]}
+        await policy({**scope, "path": "/ws/chat/demo"}, None, capture)
+        await policy({**scope, "path": "/ws"}, None, capture)
+        await policy({**scope, "path": "/ws", "headers": [(b"origin", b"https://other.test")]}, None, capture)
+        policy.competition_counts[address] = policy.socket_total = 64
+        await policy({**scope, "path": "/ws"}, None, capture)
+        assert policy.socket_total == 64 and not policy.socket_counts
+
+    asyncio.run(exercise())
+    assert frames == ["websocket.accept", "websocket.accept", "websocket.close", "websocket.close"]
 
 
 @pytest.mark.parametrize("stream", ["matches", "chat", "insights"])

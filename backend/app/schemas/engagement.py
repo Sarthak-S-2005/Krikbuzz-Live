@@ -1,7 +1,7 @@
 from typing import Annotated, Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
 
 class Input(BaseModel):
@@ -13,8 +13,8 @@ class PredictionInput(Input):
 
 
 class MessageInput(Input):
-    submission_id: UUID
-    body: Annotated[str, Field(min_length=1, max_length=500)]
+    submission_id: UUID = Field(default_factory=uuid4)
+    body: Annotated[str, Field(min_length=1, max_length=500, validation_alias=AliasChoices("text", "body"))]
 
     @field_validator("body")
     @classmethod

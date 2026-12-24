@@ -10,6 +10,9 @@ import { MatchIntelligence } from '../components/MatchIntelligence'
 import { useInsights } from '../hooks/useInsights'
 import { sourceLabel, type Commentary } from '../services/intelligence'
 import { MatchChat } from '../components/MatchChat'
+import { OverPredictions } from '../components/OverPredictions'
+import { useCachedCricket } from '../hooks/useCachedCricket'
+import { request } from '../services/api'
 import { PredictionPanel } from '../components/PredictionPanel'
 import { cricketApi, errorMessage } from '../services/cricket'
 import type { Innings, Match, MatchEvent } from '../types/cricket'
@@ -135,7 +138,7 @@ function Timeline({ match, events, commentary }: {
   </ol>
 }
 
-function MatchDetailContent({ id }: { id: string }) {
+function MatchDetailContent({ id, demo = false }: { id: string; demo?: boolean }) {
   const { match, events, alerts, connection, error, retry, addHistory, clearAlerts } = useLiveMatch(id, true)
   const analysis = useInsights(id, Boolean(match))
   const history = useRef<AbortController | null>(null)
@@ -163,6 +166,8 @@ function MatchDetailContent({ id }: { id: string }) {
     }
   }
 
+  const leaderboardChange = events.reduce((latest, event) =>
+    event.data.leaderboard_changed ? Math.max(latest, event.sequence) : latest, 0)
   const innings = match?.innings.at(-1)
   const recent = events.filter(event => event.kind === 'delivery' && event.innings_number === innings?.number).slice(-8)
 
@@ -175,7 +180,7 @@ function MatchDetailContent({ id }: { id: string }) {
       <ScoreHeader match={match} />
       <div className="match-toolbar">
         <ConnectionStatus connection={connection} />
-        <FavoriteButton id={id} />
+        {demo ? <span className="match-meta">Always-live competition demo</span> : <FavoriteButton id={id} />}
       </div>
       <MatchAlerts match={match} events={alerts} clear={clearAlerts} />
       {match.toss_winner_id && <p className="toss-line">{teamFor(match, match.toss_winner_id).name} won the toss and chose to {match.toss_decision}.</p>}
@@ -215,12 +220,29 @@ function MatchDetailContent({ id }: { id: string }) {
         </div>
         <div>
           <MatchAnalyticsPanel match={match} />
-          <PredictionPanel match={match} />
+          {!demo && <PredictionPanel match={match} />}
+          <OverPredictions match={match} publicId={demo ? 'demo' : id} changed={leaderboardChange} />
           <MatchIntelligence match={match} snapshot={analysis.snapshot} />
-          <MatchChat match={id} />
+          <MatchChat match={demo ? 'demo' : id} />
         </div>
       </div>
     </>}
+  </>
+}
+
+function loadDemo(signal: AbortSignal) {
+  return request<{ current_match_id: string }>('/api/matches/demo', { signal })
+}
+
+export function CompetitionDemo() {
+  const { data, unavailable, retry } = useCachedCricket(loadDemo, true, 2_000)
+  return <>
+    {unavailable && <div className="panel match-feedback">
+      <p role="status">The demo feed is temporarily unavailable.</p>
+      <button className="button button-outline" onClick={retry}>Retry</button>
+    </div>}
+    {data ? <MatchDetailContent key={data.current_match_id} id={data.current_match_id} demo /> :
+      !unavailable && <p className="panel match-feedback" role="status">Loading the competition demo…</p>}
   </>
 }
 

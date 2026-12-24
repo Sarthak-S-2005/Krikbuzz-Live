@@ -17,6 +17,7 @@ from app.api.chat import router as chat_router
 from app.api.cricket_discovery import router as cricket_discovery_router
 from app.api.external_cricket import router as external_cricket_router
 from app.api.favorites import router as favorites_router
+from app.api.competition import router as competition_router
 from app.api.predictions import router as predictions_router
 from app.api.matches import admin as match_admin_router, router as matches_router
 from app.core.config import Settings
@@ -30,6 +31,7 @@ from app.services.external_cricket.cricketdata import configured_provider
 from app.services.external_cricket.discovery import DiscoveryCache
 from app.services.external_cricket.sync import CricketSync
 from app.services.live import MatchHub, router as live_router
+from app.services.competition import CompetitionDemo, demo_current
 from app.services.simulator import MatchSimulator
 
 
@@ -48,6 +50,7 @@ def create_app(settings: Settings | None = None, *, ai_settings: AISettings | No
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        demo = app.state.competition_demo = CompetitionDemo(factory, hub)
         simulator = app.state.simulator = MatchSimulator(factory, hub)
         cricket_sync = app.state.cricket_sync = CricketSync(factory, provider, settings) if provider else None
         async with httpx.AsyncClient(follow_redirects=False, trust_env=False) as http:
@@ -55,12 +58,15 @@ def create_app(settings: Settings | None = None, *, ai_settings: AISettings | No
             app.state.ask_limits = AskLimits()
             worker = app.state.ai_worker = AIWorker(factory, app.state.intelligence, insight_hub)
             worker.start()
+            if settings.competition_demo_enabled:
+                demo.start()
             if cricket_sync:
                 cricket_sync.start()
             try:
                 yield
             finally:
                 try:
+                    await demo.shutdown()
                     await simulator.shutdown()
                 finally:
                     try:
@@ -103,6 +109,7 @@ def create_app(settings: Settings | None = None, *, ai_settings: AISettings | No
     app.include_router(favorites_router)
     app.include_router(external_cricket_router)
     app.include_router(cricket_discovery_router)
+    app.include_router(competition_router)
     app.include_router(matches_router)
     app.include_router(match_admin_router)
     app.include_router(live_router)
@@ -121,7 +128,11 @@ def create_app(settings: Settings | None = None, *, ai_settings: AISettings | No
         try:
             with engine.connect() as connection:
                 current = set(MigrationContext.configure(connection).get_current_heads())
-            if current == expected_heads and worker and not worker.done():
+                demo = app.state.competition_demo.task
+                demo_ready = not settings.competition_demo_enabled or (
+                    current == expected_heads and demo and not demo.done() and demo_current(connection)
+                )
+            if current == expected_heads and worker and not worker.done() and demo_ready:
                 return {"status": "ready"}
         except SQLAlchemyError:
             pass

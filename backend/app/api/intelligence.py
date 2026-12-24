@@ -18,6 +18,7 @@ from app.services.ai.assistant import ask
 from app.services.ai.context import context_for
 from app.services.ai.views import acknowledge, flags, insight_view
 from app.services.ai.worker import consistent_read
+from app.services.competition import chat_room, resolve_match
 from app.services.live import HEARTBEAT_INTERVAL, POLL_INTERVAL, send
 
 router = APIRouter()
@@ -36,11 +37,11 @@ def insights(match_id: UUID, request: Request, before: int | None = Query(None, 
 
 def read_context(factory, match_id):
     with consistent_read(factory) as session:
-        return context_for(session, match_id)
+        return context_for(session, resolve_match(session, match_id))
 
 
-@router.post("/api/matches/{match_id}/ask")
-async def question(match_id: UUID, payload: Question, user: CurrentUser, session: DbSession, request: Request) -> Answer:
+@router.post("/api/matches/{match_id}/ask/details")
+async def question_details(match_id: str, payload: Question, user: CurrentUser, session: DbSession, request: Request) -> Answer:
     user_id = user.id
     state = request.app.state
     await run_in_threadpool(session.rollback)
@@ -49,15 +50,22 @@ async def question(match_id: UUID, payload: Question, user: CurrentUser, session
         return Answer.model_validate(await ask(state.intelligence, context, payload.question))
 
 
+@router.post("/api/matches/{match_id}/ask")
+async def question(match_id: str, payload: Question, user: CurrentUser, session: DbSession,
+                   request: Request) -> dict[str, str]:
+    result = await question_details(match_id, payload, user, session, request)
+    return {"answer": result.answer}
+
+
 @router.get("/api/admin/matches/{match_id}/chat/recommendations", dependencies=[Depends(require_admin)])
-def recommendations(match_id: UUID, session: DbSession, before: int | None = Query(None, ge=1, le=2**63-1)):
-    return flags(session, match_id, before)
+def recommendations(match_id: str, session: DbSession, before: int | None = Query(None, ge=1, le=2**63-1)):
+    return flags(session, chat_room(session, match_id), before)
 
 
 @router.post("/api/admin/matches/{match_id}/chat/recommendations/{work_id}/review")
-def review(match_id: UUID, work_id: Annotated[int, Path(ge=1, le=2**63-1)], session: DbSession,
+def review(match_id: str, work_id: Annotated[int, Path(ge=1, le=2**63-1)], session: DbSession,
            admin: Annotated[User, Depends(require_admin)]):
-    return acknowledge(session, match_id, work_id, admin)
+    return acknowledge(session, chat_room(session, match_id), work_id, admin)
 
 
 async def stream(socket: WebSocket, match_id: UUID):
