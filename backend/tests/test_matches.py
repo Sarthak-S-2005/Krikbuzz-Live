@@ -501,7 +501,10 @@ def test_migration_downgrade_upgrade_in_rolled_back_transaction(db_client):
         config = Config(Path(__file__).resolve().parents[1] / "alembic.ini")
         config.attributes["connection"] = connection
         external_tables = {"external_cricket_fixtures", "external_cricket_sync"}
-        assert connection.scalar(text("select version_num from alembic_version")) == "0008"
+        assert connection.scalar(text("select version_num from alembic_version")) == "0009"
+        assert "ai_request_attempts" in inspect(connection).get_table_names()
+        command.downgrade(config, "0008")
+        assert "ai_request_attempts" not in inspect(connection).get_table_names()
         competition_tables = {"demo_cycles", "over_predictions"}
         assert competition_tables <= set(inspect(connection).get_table_names())
         command.downgrade(config, "0007")
@@ -526,6 +529,8 @@ def test_migration_downgrade_upgrade_in_rolled_back_transaction(db_client):
         assert set(inspect(connection).get_table_names()) == {"users", "alembic_version"}
         assert connection.scalar(select(func.count()).select_from(User)) == users
         command.upgrade(config, "head")
+        assert connection.scalar(text("select version_num from alembic_version")) == "0009"
+        assert "ai_request_attempts" in inspect(connection).get_table_names()
         assert cricket_tables | engagement_tables | external_tables | {"ai_work", "match_favorites", "external_cricket_details"} <= set(
             inspect(connection).get_table_names()
         )

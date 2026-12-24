@@ -6,7 +6,7 @@ from sqlalchemy import case, func, select, update
 from sqlalchemy.orm import Session
 
 from app.core.errors import ApiError
-from app.models.competition import DemoCycle, OverPrediction
+from app.models.competition import OverPrediction
 from app.models.cricket import Match, MatchEvent
 from app.models.user import User
 from app.schemas.cricket import Input
@@ -59,14 +59,11 @@ def settle(session: Session, event: MatchEvent, *, finished: bool) -> bool:
     return bool(settled)
 
 
-def leaderboard(session: Session, match_id: UUID | None, limit: int, offset: int) -> dict:
+def leaderboard(session: Session, match_id: UUID, limit: int, offset: int) -> dict:
     scores = select(
         OverPrediction.fan_id, func.sum(OverPrediction.points).label("points"),
     ).where(OverPrediction.points.is_not(None))
-    if match_id is None:
-        scores = scores.join(DemoCycle, DemoCycle.match_id == OverPrediction.match_id)
-    else:
-        scores = scores.where(OverPrediction.match_id == match_id)
+    scores = scores.where(OverPrediction.match_id == match_id)
     scores = scores.group_by(OverPrediction.fan_id).subquery()
     rows = session.execute(select(
         func.row_number().over(order_by=(scores.c.points.desc(), User.id)).label("rank"),

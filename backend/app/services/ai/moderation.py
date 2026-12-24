@@ -68,7 +68,7 @@ async def assess(intelligence, data, *, external: bool) -> dict:
             'a JSON object {"labels": []}. Allowed labels: harassment, abuse, hate, threat, spam, disruption. '
             "Leave ordinary cricket criticism, disagreement and sports expressions unflagged. "
             "Do not reprint or quote the message.",
-            {"message": scrubbed}, Assessment,
+            {"message": scrubbed}, Assessment, category="moderation",
         )
         if result:
             labels.update(result.labels)

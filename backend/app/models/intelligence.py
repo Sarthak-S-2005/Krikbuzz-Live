@@ -3,7 +3,7 @@ from uuid import UUID
 
 from sqlalchemy import (
     BigInteger, CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint,
-    Identity, Index, UniqueConstraint, func, text,
+    Identity, Index, String, UniqueConstraint, func, text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -45,3 +45,17 @@ class AIWork(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     reviewer_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AIRequestAttempt(Base):
+    __tablename__ = "ai_request_attempts"
+    __table_args__ = (
+        CheckConstraint("provider IN ('gemini', 'groq')", name="ck_ai_attempt_provider"),
+        CheckConstraint("category IN ('commentary', 'qa', 'moderation')", name="ck_ai_attempt_category"),
+        Index("ix_ai_attempt_window", "provider", "reserved_at"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    provider: Mapped[str] = mapped_column(String(8))
+    category: Mapped[str] = mapped_column(String(12))
+    reserved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

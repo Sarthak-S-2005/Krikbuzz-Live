@@ -7,8 +7,8 @@ import type { Match } from '../types/cricket'
 
 type Standing = { rank: number; user_id: string; name: string; points: number }
 
-export function OverPredictions({ match, publicId, changed }: {
-  match: Match; publicId: string; changed: number
+export function OverPredictions({ match, changed }: {
+  match: Match; changed: number
 }) {
   const { session } = useAuth()
   const token = session.status === 'authenticated' && session.user.role === 'fan' ? session.token : ''
@@ -21,7 +21,7 @@ export function OverPredictions({ match, publicId, changed }: {
 
   useEffect(() => {
     const controller = new AbortController()
-    request<{ leaderboard: Standing[] }>(`/api/matches/${publicId}/leaderboard`, { signal: controller.signal })
+    request<{ leaderboard: Standing[] }>(`/api/matches/${match.id}/leaderboard`, { signal: controller.signal })
       .then(result => {
         if (controller.signal.aborted) return
         setStandings(result.leaderboard)
@@ -29,7 +29,7 @@ export function OverPredictions({ match, publicId, changed }: {
       })
       .catch(() => { if (!controller.signal.aborted) setLeaderboardError(true) })
     return () => controller.abort()
-  }, [publicId, changed, revision])
+  }, [match.id, changed, revision])
 
   async function predict(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()

@@ -9,6 +9,14 @@ from app.services.ai.moderation import assess
 from app.services.ai.providers import AISettings, Intelligence, load_settings
 
 
+@pytest.fixture(autouse=True)
+def mock_admission(monkeypatch):
+    # This suite exercises transport and response handling in isolation from the PostgreSQL ledger.
+    async def admit(self, provider, category):
+        return True
+    monkeypatch.setattr(Intelligence, "admitted", admit)
+
+
 def settings(order="gemini,groq", **overrides):
     return AISettings.model_construct(**{
         "ai_providers": order, "gemini_model": "test-model", "groq_model": "test/model",
@@ -37,6 +45,7 @@ def test_missing_and_invalid_configuration_never_call_provider(monkeypatch):
                 service = Intelligence(config, client, valid=valid)
                 assert service.status()["mode"] == "unconfigured"
                 assert await service.select("Pick", ["one", "two"], {}) == ("one", "local")
+    monkeypatch.setitem(AISettings.model_config, "env_file", None)
     monkeypatch.setenv("AI_CONCURRENCY", "invalid")
     assert load_settings()[1] is False
     asyncio.run(execute())

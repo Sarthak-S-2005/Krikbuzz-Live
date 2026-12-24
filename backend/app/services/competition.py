@@ -84,7 +84,7 @@ def demo_tick(session: Session, rng: Random) -> UUID | None:
                 ).id
         view = matches.create_match(session, MatchInput(
             home_team_id=teams[0], away_team_id=teams[1], venue="Competition Demo Ground",
-            format="Custom", overs_limit=2, scheduled_at=now, simulated=True,
+            format="Custom", overs_limit=5, scheduled_at=now, simulated=True,
         ))
         match = matches.get_match(session, view.id, write=True)
         session.add(DemoCycle(sequence_offset=offset, match_id=match.id))

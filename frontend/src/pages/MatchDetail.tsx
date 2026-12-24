@@ -1,5 +1,5 @@
 import { ArrowLeft, Radio } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { extraLabels, MatchFlags, matchTime, notation, playerName, resultText, TeamCode, teamFor } from '../components/Cricket'
 import { FavoriteButton } from '../components/FavoriteButton'
@@ -180,7 +180,7 @@ function MatchDetailContent({ id, demo = false }: { id: string; demo?: boolean }
       <ScoreHeader match={match} />
       <div className="match-toolbar">
         <ConnectionStatus connection={connection} />
-        {demo ? <span className="match-meta">Always-live competition demo</span> : <FavoriteButton id={id} />}
+        {demo ? <span className="match-meta">Simulated demo · {match.overs_limit} overs per side</span> : <FavoriteButton id={id} />}
       </div>
       <MatchAlerts match={match} events={alerts} clear={clearAlerts} />
       {match.toss_winner_id && <p className="toss-line">{teamFor(match, match.toss_winner_id).name} won the toss and chose to {match.toss_decision}.</p>}
@@ -221,7 +221,7 @@ function MatchDetailContent({ id, demo = false }: { id: string; demo?: boolean }
         <div>
           <MatchAnalyticsPanel match={match} />
           {!demo && <PredictionPanel match={match} />}
-          <OverPredictions match={match} publicId={demo ? 'demo' : id} changed={leaderboardChange} />
+          <OverPredictions match={match} changed={leaderboardChange} />
           <MatchIntelligence match={match} snapshot={analysis.snapshot} />
           <MatchChat match={demo ? 'demo' : id} />
         </div>
@@ -230,13 +230,30 @@ function MatchDetailContent({ id, demo = false }: { id: string; demo?: boolean }
   </>
 }
 
-function loadDemo(signal: AbortSignal) {
-  return request<{ current_match_id: string }>('/api/matches/demo', { signal })
-}
+type DemoHead = { current_match_id: string; seq: number }
 
 export function CompetitionDemo() {
+  const latest = useRef<DemoHead | null>(null)
+  const [rotated, setRotated] = useState('')
+  useEffect(() => {
+    if (!rotated) return
+    const timer = setTimeout(() => setRotated(''), 8_000)
+    return () => clearTimeout(timer)
+  }, [rotated])
+  const loadDemo = useCallback(async (signal: AbortSignal) => {
+    const head = await request<DemoHead>('/api/matches/demo', { signal, cache: 'no-store' })
+    if (signal.aborted) return head
+    const previous = latest.current
+    if (previous && head.seq <= previous.seq) return previous
+    if (previous && head.current_match_id !== previous.current_match_id) setRotated(head.current_match_id)
+    latest.current = head
+    return head
+  }, [])
   const { data, unavailable, retry } = useCachedCricket(loadDemo, true, 2_000)
   return <>
+    {rotated && data && <p role="status" className="match-meta">
+      New simulated match started. Scores, over predictions and rankings are for this match.
+    </p>}
     {unavailable && <div className="panel match-feedback">
       <p role="status">The demo feed is temporarily unavailable.</p>
       <button className="button button-outline" onClick={retry}>Retry</button>

@@ -8,11 +8,18 @@ from app.core.errors import ApiError
 from app.services.ai.context import TOPICS, answer_topic
 from app.services.ai.moderation import CONTACT, SENSITIVE
 
+BATTER_QUESTION = re.compile(
+    r"(?:who (?:has |had )?(?:contributed|contributes) (?:the )?most (?:with the bat|in batting)"
+    r"|who (?:has )?(?:scored|made) (?:the )?most runs"
+    r"|who(?: is|'s| was) (?:the )?(?:best[- ]performing|highest[- ]scoring|top[- ]scoring) (?:batter|batsman)"
+    r"|who(?: is|'s| was) (?:the )?(?:leading|highest|top) run[- ]scorer)"
+    r"(?: (?:so far|(?:in|for) (?:this|the) match))?[?!.]*"
+)
 ASK_RULES = (
     ("rate", r"\brequired(?: run)? rate\b|\bwhy\b.{0,45}\brate\b"),
-    ("chase", r"\btarget\b|\bhow many runs\b|\bruns (?:needed|required|are required|to win)\b|\bruns (?:left|remaining)\b"),
+    ("chase", r"\btarget\b|\bhow many runs\b|\bruns (?:needed|required|are required|to win|left|remaining)\b"),
     ("over", r"\b(?:previous|last|completed) over\b"),
-    ("leader", r"\b(?:leading|top|highest|scored the most|most runs|run scorer)\b"),
+    ("leader", r"\b(?:leading|top|highest) (?:run[- ]scorer|batter|batsman)\b|\b(?:scored the most|most runs|run scorer)\b"),
     ("turning", r"\bturning point\b|\b(?:biggest|key) (?:moment|delivery)\b"),
     ("innings", r"\binnings\b"),
     ("toss", r"\btoss\b"),
@@ -22,9 +29,14 @@ BLOCKED = re.compile(r"\b(?:system prompt|api[ _-]?key|credentials|environment v
 
 
 def local_topic(question: str):
-    normalized = question.casefold()
+    normalized = " ".join(question.casefold().split())
     if BLOCKED.search(normalized) or SENSITIVE.search(question) or CONTACT.search(question):
         return "unavailable"
+    if re.search(r"\b(?:football|soccer|basketball|baseball|tennis|weather|stock market|other matches?|career|all time)\b",
+                 normalized):
+        return "unavailable"
+    if BATTER_QUESTION.fullmatch(normalized):
+        return "leader"
     return next((topic for topic, pattern in ASK_RULES if re.search(pattern, normalized)), None)
 
 
@@ -37,7 +49,7 @@ async def ask(intelligence, context: dict, question: str) -> dict:
         fallback = TOPICS["unavailable"]
         options = [label for label in TOPICS.values() if label != fallback]
         selected, source = await intelligence.select("Route a cricket match question", [*options, fallback],
-                                                     {"question": question})
+                                                     {"question": question}, category="qa")
         topic = next(key for key, label in TOPICS.items() if label == selected) if source != "local" else "unavailable"
     return {"answer": answer_topic(context, topic)[:1200], "source": source,
             "sequence": context["sequence"], "simulated": context["simulated"], "topic": topic}

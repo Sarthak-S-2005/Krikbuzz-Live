@@ -54,7 +54,7 @@ def create_app(settings: Settings | None = None, *, ai_settings: AISettings | No
         simulator = app.state.simulator = MatchSimulator(factory, hub)
         cricket_sync = app.state.cricket_sync = CricketSync(factory, provider, settings) if provider else None
         async with httpx.AsyncClient(follow_redirects=False, trust_env=False) as http:
-            app.state.intelligence = Intelligence(config, http, valid=config_valid)
+            app.state.intelligence = Intelligence(config, http, valid=config_valid, factory=factory)
             app.state.ask_limits = AskLimits()
             worker = app.state.ai_worker = AIWorker(factory, app.state.intelligence, insight_hub)
             worker.start()

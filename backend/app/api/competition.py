@@ -119,7 +119,7 @@ def leaderboard(
     offset: Annotated[int, Query(ge=0, le=100000)] = 0,
 ):
     physical, _ = head(session, match_id)
-    return overs.leaderboard(session, None if match_id == DEMO else physical, limit, offset)
+    return overs.leaderboard(session, physical, limit, offset)
 
 
 def prepare_simulation(session: Session, match_id: str, payload: SimulatorInput):

@@ -130,8 +130,12 @@ class AIWorker:
             " ".join([item["commentary"], item.get("innings", {}).get("text", ""), item.get("match", "")]).strip()
             for item in variants
         ]
-        text, source = (await self.intelligence.select("Select the most useful cricket narration", options, cues)
-                        if external else self.intelligence.local.select(options))
+        if external:
+            text, source = await self.intelligence.select(
+                "Select the most useful cricket narration", options, cues, category="commentary",
+            )
+        else:
+            text, source = self.intelligence.local.select(options)
         return {**variants[options.index(text)], "source": source}
 
     async def run(self):

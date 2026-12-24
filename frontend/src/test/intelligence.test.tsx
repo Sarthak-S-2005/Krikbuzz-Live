@@ -138,3 +138,46 @@ test('an administrator can review a recommendation and remove through the existi
   expect(fetcher.mock.calls.find(([url]) => String(url).endsWith('/messages/2/remove'))?.[1]?.body)
     .toBe(JSON.stringify({ reason: 'Fixture reason' }))
 })
+
+test('demo rollover isolates late activity, rankings and prediction submissions by fixture', async () => {
+  const secondId = 'edfe6278-4f1f-4f13-a990-e5ea9d094213'
+  const other = { ...match, id: secondId, overs_limit: 5, venue: 'Next cycle ground' }
+  let head = { current_match_id: id, seq: 50 }
+  let resolveOld!: (result: Response) => void
+  const late = new Promise<Response>(resolve => { resolveOld = resolve })
+  const fetcher = mock((url, init) => {
+    if (url === '/api/matches/demo') return head
+    if (url === '/api/matches/' + id) return { match, recent_events: [delivery] }
+    if (url === '/api/matches/' + secondId) return { match: other, recent_events: [{ ...delivery, match_id: secondId }] }
+    if (url === '/api/matches/' + id + '/leaderboard') return late
+    if (url === '/api/matches/' + secondId + '/leaderboard') return { leaderboard: [] }
+    if (url.endsWith('/predictions') && init?.method === 'POST') return { points: null }
+  })
+  const user = userEvent.setup()
+  renderAt('/matches/demo')
+  expect(await screen.findByText(/Simulated demo.*1 overs/)).toBeInTheDocument()
+  await waitFor(() => expect(Socket.opened.some(socket => socket.url.includes('/insights/' + id))).toBe(true))
+  const old = [...Socket.opened]
+  head = { current_match_id: secondId, seq: 55 }
+  act(() => document.dispatchEvent(new Event('visibilitychange')))
+  expect(await screen.findByText(/Simulated demo.*5 overs/)).toBeInTheDocument()
+  expect(screen.getByText(/New simulated match started/)).toBeInTheDocument()
+  head = { current_match_id: id, seq: 51 }
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'))
+    resolveOld(Response.json({ leaderboard: [{ user_id: 'old', name: 'Old leader', rank: 1, points: 99 }] }))
+  })
+  for (const socket of old) {
+    if (socket.url.includes('/ws/insights/')) socket.send(packet)
+    if (socket.url.includes('/ws/matches/')) socket.send({
+      type: 'snapshot', match_id: id, sequence: 2, match, recent_events: [delivery],
+    })
+  }
+  expect(await screen.findByText('No settled predictions yet.')).toBeInTheDocument()
+  expect(screen.queryByText('Old leader')).toBeNull()
+  expect(screen.queryByText(packet.commentary[0].text, { exact: false })).toBeNull()
+  expect(screen.getByRole('spinbutton', { name: 'Over' })).toHaveAttribute('max', '5')
+  await user.click(screen.getByRole('button', { name: 'Save over prediction' }))
+  expect(await screen.findByText('Prediction saved.')).toBeInTheDocument()
+  expect(fetcher.mock.calls.some(([url]) => String(url) === '/api/matches/' + secondId + '/predictions')).toBe(true)
+})
