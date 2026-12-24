@@ -17,6 +17,7 @@ def production_settings(jwt_secret, /, **overrides):
     return Settings(_env_file=None, **{
         "app_env": "production",
         "public_origin": ORIGIN,
+        "cors_origins": [ORIGIN],
         "jwt_secret": jwt_secret,
         "database_url": "postgresql+psycopg://krikbuzz_app:fixture@127.0.0.1:1/krikbuzz_live_test",
         **overrides,
