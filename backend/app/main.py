@@ -17,7 +17,7 @@ from app.api.chat import router as chat_router
 from app.api.cricket_discovery import router as cricket_discovery_router
 from app.api.external_cricket import router as external_cricket_router
 from app.api.favorites import router as favorites_router
-from app.api.competition import router as competition_router
+from app.api.competition import BallHub, router as competition_router
 from app.api.predictions import router as predictions_router
 from app.api.matches import admin as match_admin_router, router as matches_router
 from app.core.config import Settings
@@ -45,7 +45,7 @@ def create_app(settings: Settings | None = None, *, ai_settings: AISettings | No
     engine = database_engine(settings.database_url)
     factory = sessionmaker(engine, expire_on_commit=False)
     provider = configured_provider(settings)
-    hub = MatchHub()
+    hub = BallHub()
     insight_hub = MatchHub()
 
     @asynccontextmanager

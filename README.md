@@ -9,9 +9,13 @@ Guests can discover fixtures, filter by schedule and format, and read scores, ch
 - `frontend/` is the React and TypeScript client, built with Vite, Tailwind, Lucide and React Router. Frontend tests use Vitest and Testing Library.
 - `compose.yaml` starts Caddy, FastAPI, a migration job and PostgreSQL. `deploy/` contains the PostgreSQL initialization for new volumes.
 
+[Public source](https://github.com/Sarthak-S-2005/Krikbuzz-Live) | [Release evidence and owner launch steps](docs/batch-8-release-acceptance.md) | [20-minute AI walkthrough](docs/competition-walkthrough.md)
+
+**Evaluator quick start.** Open `/matches/demo` on the deployed origin once the hosted checks pass. Guests can watch immediately. Sign up for a fan account to predict, chat and ask ?What is the current score?? The demo simulates five overs a side. Public acceptance is pending. The latest local 50-client run delivered 300/300 observations in order with p95 110 ms. Free Groq capacity covers a fraction of deliveries. Grounded local commentary fills the gaps.
+
 ## Competition demo and test login
 
-Choose **Watch the live demo** on Match Centre or open [the demo](http://127.0.0.1:5173/matches/demo). The exact public ID is `demo`. The simulated competition scorer starts with the API, targets a delivery every two seconds and rolls into another two-over fixture after the result. The public cursor continues across fixtures.
+Choose **Watch the live demo** on Match Centre or open [the demo](http://127.0.0.1:5173/matches/demo). The exact public ID is `demo`. The simulated competition scorer starts with the API, targets a delivery every two seconds and starts a fresh five-over-per-side fixture after the result. Existing fixtures keep their configured length, including a two-over game already in progress. The public cursor continues across fixtures.
 
 Guests can follow the scoreboard, commentary, chat and standings. Use **Sign up** with a unique address and a disposable 12–128 character password for a fan account. For local QA, an unused address under `example.com` works. Sign in from a second browser session to check replay and chat. Use a separate private account for administration. The CLI below prompts for its password. Keep all passwords and tokens out of screenshots and source control.
 
@@ -37,15 +41,17 @@ Replace `{id}` with `demo` or a local match UUID. Send JSON with `Content-Type: 
 
 Read `GET /api/matches/demo` for `current_match_id` and the latest `seq`. Subscribe with that cursor to follow new balls. On reconnect use the last applied **ball seq**. Omitting `since` starts at the head. Zero requests every retained delivery. State changes can leave gaps. Ignore heartbeats and refresh the standings on a `leaderboard` frame. The scorecard's original `sequence` is local to the fixture.
 
-The first attempt locks an over, including a wide or no-ball. Runs include extras. An exact prediction earns 10 points, an adjacent one 3 and the far bucket 0. A repeat of the same prediction before lock is safe. Switching buckets returns HTTP 409. Demo points accumulate across cycles. Winner picks use the original separate leaderboard.
+The first delivery locks an over, including a wide or no-ball. Runs include extras. An exact prediction earns 10 points, an adjacent one 3 and the far bucket 0. A repeat of the same prediction before lock is safe. Switching buckets returns HTTP 409. Each demo fixture has its own rankings. Use the fixture UUID to revisit its standings after rollover. Winner picks use the original separate leaderboard.
 
 ### Status, AI usage and limits
 
 M1–M5 have local contract and integration evidence. M6 has local and mocked evidence. M7 has focused desktop and mobile coverage. G2 innings reports cover batting, bowling and a delivery highlight or legal-ball count. Multi-instance scaling, push, voice and PWA support remain deferred.
 
-During Batch 7E/7F, OpenAI Codex assisted with the contract audit, implementation, tests and documentation. The app ran with `AI_PROVIDERS=local`. Grounded templates, deterministic analytics and rule-based moderation supplied the observed results. Synthetic provider responses exercised the adapters and failure paths. Live Gemini and Groq verification remains open. The coding assistant operates separately from runtime cricket intelligence.
+During Batch 7E/7F, OpenAI Codex assisted with the contract audit, implementation, tests and documentation. The app ran with `AI_PROVIDERS=local`. Grounded templates, deterministic analytics and rule-based moderation supplied the observed results. Synthetic provider responses exercised the adapters and failure paths. The [7G.7 application check](docs/batch-7g-live-acceptance.md) later observed Groq-assisted question routing. A subsequent provider error and the remote commentary and moderation results still need confirmation. The coding assistant operates separately from runtime cricket intelligence.
 
 Production defaults keep `CRICKET_PROVIDER=disabled`, `CRICKET_SYNC_ENABLED=false` and `CRICKET_ADVANCED_FEEDS=[]`. The private cache and discovery pages remain available subject to freshness checks. Verify public display rights before enabling synchronization. Review database growth and replay cost regularly. The continuously scored demo retains every cycle.
+
+See [Batch 7G stabilization](docs/batch-7g-stabilization.md) for the acceptance evidence, quota limits and release checklist.
 
 ## Local setup
 
@@ -107,7 +113,7 @@ venv\Scripts\python.exe -c "from getpass import getpass, GetPassWarning; from pa
 | `JWT_TTL_MINUTES` | Access token lifetime, 60 minutes by default. |
 | `CORS_ORIGINS` | JSON array of permitted HTTP(S) origins. Use `[]` for a same-origin setup. |
 
-Apply the app database migration and confirm that its revision is current. Revision `0002` adds the cricket tables after `0001`. Revisions `0003` and `0004` add fan engagement and cricket intelligence. Revision `0005` adds match favorites. Revisions 0006 and 0007 add the CricketData cache. Revision 0008 adds demo cycles and over predictions. The forward migrations preserve existing data. The first command checks the configured test database and role. Validate the isolated downgrade and re-upgrade before applying the forward migration to the application database.
+Apply the app database migration and confirm that its revision is current. Revision `0002` adds the cricket tables after `0001`. Revisions `0003` and `0004` add fan engagement and cricket intelligence. Revision `0005` adds match favorites. Revisions 0006 and 0007 add the CricketData cache. Revision 0008 adds demo cycles and over predictions. Revision 0009 adds the persistent AI attempt ledger. The forward migrations preserve existing data. The first command checks the configured test database and role. Validate the isolated downgrade and re-upgrade before applying the forward migration to the application database.
 
 ```cmd
 venv\Scripts\python.exe -c "from dotenv import dotenv_values; from psycopg import connect; url=dotenv_values('.env')['TEST_DATABASE_URL'].replace('postgresql+psycopg://','postgresql://',1); db=connect(url,connect_timeout=5); assert db.execute('SELECT current_database(), current_user').fetchone()==('krikbuzz_live_test','krikbuzz_app'); db.close(); print('krikbuzz_live_test connection OK')"
@@ -228,6 +234,7 @@ Sequences are contiguous per match across match-start, innings-start and deliver
 | `0006` | External fixtures, budget and sync state |
 | `0007` | Cached external fixture details |
 | `0008` | Durable competition cycles and per-over predictions |
+| `0009` | Per-provider AI attempt reservations and rolling budgets |
 
 ## Testing
 
@@ -244,6 +251,13 @@ npm --prefix frontend run build
 The backend suite runs scoring, authentication, PostgreSQL, authorization, WebSocket and simulator checks. Integration tests verify the dedicated `krikbuzz_live_test` database and `krikbuzz_app` role before migrating or cleaning up tagged fixtures. Migration reversal is tested only there, in a rolled-back transaction. A blank test URL skips tests that need PostgreSQL. Use `-m postgres` to select tests marked for PostgreSQL.
 
 ## Deployment
+
+### Render Free with Neon Free
+
+Use the root [Blueprint](render.yaml) and [launch checklist](docs/batch-8-release-acceptance.md#owner-launch-checklist). The root Dockerfile builds the React app and packages only its static output with the API. Render supplies PORT, hostname, TLS and WebSocket upgrades. Set DATABASE_URL and JWT_SECRET privately. Direct Neon URLs require TLS. The entry point selects psycopg, verifies the server certificate, migrates to head and starts one Uvicorn worker. Probe /api/ready. Sleep, compute, egress and storage limits put continuous availability at risk.
+
+### Compose and Caddy
+
 
 Docker Compose builds the Vite frontend with `npm ci` and serves the static files through Caddy. Caddy terminates TLS, serves the SPA and forwards `/api` and `/ws` on the same origin. FastAPI runs as a non-root container user with one Uvicorn worker using `wsproto`. The only published ports belong to Caddy. The API trusts forwarded headers from Caddy's configured network address. PostgreSQL 18 data and Caddy's TLS data are in named volumes. The PostgreSQL bootstrap creates a dedicated application database and a role without server-wide administrative privileges.
 
@@ -410,8 +424,16 @@ Start with the existing API and Vite commands. With the default `AI_PROVIDERS=lo
 | `GROQ_API_KEY`, `GROQ_MODEL` | Blank. Groq API key and selected Chat Completions model. |
 | `AI_EXTERNAL_MODERATION` | `false`. Opt in to classification of minimized match chat text. |
 | `AI_TIMEOUT_SECONDS` | 2.5 seconds per attempt, within a nine-second provider operation deadline. |
-| `AI_REQUESTS_PER_MINUTE` | 12 outbound attempts per provider and process. Retries count against this limit. |
-| `AI_CONCURRENCY` | 2 simultaneous provider operations per process, shared by the worker and assistant. |
+| `AI_REQUESTS_PER_MINUTE` | 10 rolling attempts per provider. Groq has an additional ceiling of 10 when configured higher. |
+| `AI_DAILY_LIMIT` | 80 total attempts per provider in the preceding 24 hours, including failures and retries. |
+| `AI_COMMENTARY_DAILY_LIMIT` | 30 commentary attempts. At default settings, at least 48 minutes between attempts. |
+| `AI_QA_DAILY_LIMIT` | 30 attempts for question routing. Recognized questions are answered locally. |
+| `AI_MODERATION_DAILY_LIMIT` | 20 attempts for opt-in external chat classification. |
+| `AI_CONCURRENCY` | 2 active operations per process. Commentary leaves one interactive slot free. |
+
+Apply revision `0009` before enabling remote providers. The example environments and Compose use `AI_PROVIDERS=local` by default. A zero daily limit disables the corresponding external traffic. Lower the minute and daily caps to match any stricter project limits. Keep external moderation off until chat data handling has been approved. Never ship provider keys in a frontend build.
+
+The observed free Groq allowance of 100 calls per day leaves 20 attempts in reserve at the default application cap. Other consumers of the same organization can use that headroom. At two seconds per delivery, continuous simulation produces about 43,200 deliveries per day. **The free quota cannot fund an external LLM request for every delivery.** Each delivery gets grounded local commentary. A provider may select wording on eligible deliveries. This leaves the competition's per-delivery external LLM requirement partially met.
 
 The backend HTTP client uses the fixed Gemini and Groq endpoints with authentication in headers. Model identifiers are validated for URL-safe syntax. No default remote models are selected. A malformed optional configuration leaves the rest of Krikbuzz Live running in local mode. Requests can retry a transient network failure or 5xx once, with backoff and a cooldown before further attempts. Rate limits respect a bounded numeric `Retry-After` when available. Provider saturation or failure can use the next configured endpoint or local analysis. Public status reports availability by provider without exposing keys or model identifiers. See the [Gemini Generate Content reference](https://aistudio.google.com/api-reference/generate-content) and [Groq Chat Completions reference](https://console.groq.com/docs/api-reference).
 
@@ -423,7 +445,7 @@ A delivery uses the score recorded at its own sequence. Pending commentary rende
 
 ### Assistant and moderation
 
-Ask the Match requires an authenticated session and accepts a single question of 3–320 characters. It reads the selected match only. Straightforward topics such as the chase, previous over and player figures use deterministic answers. For an unfamiliar phrasing, a configured provider may select an approved topic. The server then formats the relevant match facts. Provider text is never displayed directly. There are no tools or state-changing actions. The server neither stores nor forwards a conversation history. Each account can submit six questions per minute and one at a time. The frontend displays up to five recent answers in the current view.
+Ask the Match requires an authenticated session and accepts a single question of 3–320 characters. It reads the selected match only. For example, "Who has contributed the most with the bat?" compares recorded batting runs across that match and reports the leaders, including ties. The current score, previous completed over and chase requirements also use deterministic answers. For an unfamiliar phrasing, a configured provider may select an approved topic. The server then formats the relevant match facts. Provider text is never displayed directly. There are no tools or state-changing actions. The server neither stores nor forwards a conversation history. Each account can submit six questions per minute and one at a time. The frontend displays up to five recent answers in the current view.
 
 Local checks and the optional classifier block threats, abuse, hate and harassment with HTTP 422 before persistence. Spam and disruption recommendations remain advisory. Local checks look for defined patterns of abuse, harassment, hate, threats, spam or repeated disruption. Ordinary sporting criticism remains visible. Optional external classification receives only the bounded chat text with common contact details and links redacted. Messages matching credential patterns stay local. Provider responses must use the closed label schema. Local signals remain available through an outage. Recommendations are private to administrators, who can mark them reviewed or use the existing reasoned removal and mute controls. A recommendation cannot hide a message or sanction an account automatically.
 
@@ -457,7 +479,7 @@ Provider tests use mocked HTTP replies. Verify each configured account and model
 
 The local assistant covers supported cricket topics and the latest 32 deliveries. Highlights describe recorded incidents. The application does not infer an unrecorded turning point or predict a live winner. External models choose from grounded responses and wording rather than generating unrestricted match reports. Local moderation patterns can miss obfuscated content or other languages. Redaction is heuristic, so review provider data-handling terms before enabling external moderation.
 
-Ask limits, provider quotas and fast notification are per process in the documented single-worker deployment. The worker bounds active processing rather than dropping committed work, so the durable backlog can grow during a long outage or sustained write load. Its older jobs are handled locally. There is no automatic work or moderation retention policy. Measure production load before adding capacity, and coordinate provider quotas and scoring simulator ownership before scaling workers.
+PostgreSQL shares provider attempt counts across processes using the same database. Ask limits, provider concurrency and immediate notifications remain process-local. The worker bounds active processing rather than dropping committed work, so the durable backlog can grow during a long outage or sustained write load. Its older jobs are handled locally. There is no automatic work or moderation retention policy. Measure production load before adding capacity, and coordinate interactive limits, simulator ownership and wake-ups before scaling workers.
 
 ## Batch 5 product enhancements
 
@@ -501,7 +523,7 @@ git diff --check
 
 For the browser walkthrough, use independent administrator and fan sessions. Filter persisted fixtures, save a match, refresh and revisit it from **My account**. Open analytics, start scoring from the administrator session, and check the fan scorecard and alerts during play and after reconnect. The consolidated PostgreSQL regression suite exercises migration reversal, ownership, duplicate writes and analytics with legal and illegal deliveries.
 
-Alerts are scoped to the open scorecard. Prediction settlements appear on the prediction panel, account and leaderboard. Incomplete innings show the deliveries scored so far. Historical player statistics, partnership breakdowns and a background notification inbox are future enhancements. Live Gemini and Groq validation remains deferred.
+Alerts are scoped to the open scorecard. Prediction settlements appear on the prediction panel, account and leaderboard. Incomplete innings show the deliveries scored so far. Historical player statistics, partnership breakdowns and a background notification inbox are future enhancements. See the [7G stabilization notes](docs/batch-7g-stabilization.md) for the scope of provider validation.
 
 ## Batch 7A external cricket foundation
 

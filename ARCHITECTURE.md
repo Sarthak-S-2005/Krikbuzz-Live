@@ -56,7 +56,7 @@ Each physical fixture has a UUID. A scorer obtains its row lock and applies a de
 
 The API lifespan starts the scorer with `COMPETITION_DEMO_ENABLED=true`. Each tick tries a PostgreSQL transaction advisory lock. A competing scorer yields. A successful writer checks the database clock against the latest committed event under the match lock, which also prevents quick successive ticks from different processes. The normal target interval is two seconds. The scorer handles the innings change and the next delivery together. It can score without a subscriber, admin, AI key or external fixture.
 
-Each cycle is a two-over-per-side fixture. After completion, the next scoring transaction creates the new match, records its offset, starts it and scores the first ball. The previous UUID, result and events persist. A restart reads the highest offset. A crash before commit rolls back the tick and releases the lock. A crash after commit leaves the last event available for replay. The active cycle is the only one shown in discovery. The browser refreshes the current UUID every two seconds while visible. It uses the established snapshot, timeline and insights protocols for that UUID. The chat alias points to the earliest demo room, so moderation, rate limits and history survive rotations.
+Each new fixture permits five overs per side. The scorer resumes existing fixtures with their original limits. A successful chase or an all-out innings can end play sooner. After completion, the next scoring transaction creates the new match, records its offset, starts it and scores the first ball. The previous UUID, result and events persist. A restart reads the highest offset. A crash before commit rolls back the tick and releases the lock. A crash after commit leaves the last event available for replay. The active cycle is the only one shown in discovery. The browser refreshes the current UUID every two seconds while visible. It uses the established snapshot, timeline and insights protocols for that UUID. The chat alias points to the earliest demo room, so moderation, rate limits and history survive rotations.
 
 Readiness verifies database access, migration head, AI worker and a delivery within ten seconds when the demo is enabled. Liveness reports HTTP process availability. Database failures back off between retries. Operators should alert on stale sequences even if the process still answers HTTP.
 
@@ -72,7 +72,9 @@ PostgreSQL provides the order for `GET /api/matches/{id}/balls` and `WS /ws?matc
 
 ## Predictions
 
-The match write lock serializes delivery and prediction requests. PostgreSQL enforces one row per match, innings, over and fan. The first attempted delivery closes the over to picks, including illegal attempts. The sixth legal ball or a terminal partial over settles the sum of bat runs and extras. The distances between the three ordered buckets map to 10, 3 and 0. A future over that never occurs earns zero. The update only touches pending rows, inside the scoring transaction. The leaderboard sums recorded points with a deterministic user-ID tie break. The demo aggregates across cycles. A changed score triggers a leaderboard frame and an event marker for the UI. The existing match-winner game settles independently.
+The match write lock serializes delivery and prediction requests. PostgreSQL enforces one row per match, innings, over and fan. The first attempted delivery closes the over to picks, including illegal attempts. The sixth legal ball or a terminal partial over settles the sum of bat runs and extras. The distances between the three ordered buckets map to 10, 3 and 0. A future over that never occurs earns zero. The update only touches pending rows, inside the scoring transaction. The leaderboard sums recorded points with a deterministic user-ID tie break. The public demo leaderboard resolves to the current physical match. Each previous fixture keeps its own predictions and standings. A changed score triggers a leaderboard frame and an event marker for the UI. The existing match-winner game settles independently.
+
+The demo header supplies a monotonic `seq` and a physical `current_match_id`. The browser rejects older alias responses and remounts the fixture view when that UUID changes. A rollover message announces the reset. Scorecards, delivery history, commentary, Ask, prediction submissions and leaderboard reads use the displayed UUID. Cleanup aborts old reads and closes old subscriptions. The room chat and public replay cursor intentionally span fixtures.
 
 ## AI and moderation
 
@@ -80,8 +82,35 @@ A delivery insert creates durable work in the scoring transaction. The worker le
 
 Chat checks abuse, harassment, threats and hate before saving or broadcasting. External moderation requires explicit opt-in. The handler releases its database connection during provider classification. Only validated labels can trigger rejection. Local rules remain active during fallback. The room transaction enforces mutes, duplicate handling and the five-message rolling ten-second limit. A separate local worker checks disruption and spam in context for private admin review. Pattern coverage and redaction are limited.
 
+### Persistent attempt accounting
+
+Migration `0009` adds `ai_request_attempts` with an identity, provider, category and database timestamp. Its provider/time index supports the rolling windows. All adapters share the same admission path, including retries and failover. Each provider has its own PostgreSQL transaction advisory lock. After acquiring it, the allocator reads the database clock, prunes that provider's expired reservations, checks the rolling minute, total and category limits, then commits a permitted attempt. HTTP starts after commit. A timeout, failed response or retry consumes its reservation. A crash between reservation and transmission can conservatively overcount. If admission fails or the commit is uncertain, that call stays local.
+
+The default rolling 24-hour budget is 80 per provider, split into commentary 30, Ask 30 and opt-in moderation 20. Commentary also respects the combined interactive allocation, the final per-minute slot and the last process concurrency slot. At the default pace, the earliest next remote commentary reservation is 48 minutes later. This pacing also governs narration retries. At one concurrent operation or one attempt per minute, commentary stays local. The rolling minute default is 10 with an additional ceiling of 10 for Groq. Restarting the API clears process-local cooldowns but leaves the shared counters intact.
+
+Scoring never awaits an external request. A supported batting question uses the stored batting figures directly, including ties. The optional model selects only a recognized topic or commentary alternative. The backend computes cricket figures. A provider-assisted label denotes the selection that actually succeeded. Local fallback, including immediate pending commentary, keeps the local label. See the [stabilization report](docs/batch-7g-stabilization.md) for acceptance scope.
+
 ## What fails first at 100,000 fans
 
-The supplied API caps total sockets at 240. A detail page can open three sockets, so admission fails well before 100,000 viewers. Caddy and the OS also need enough file descriptors and long-lived connection capacity. Raising limits alone would move pressure to per-client SQL replay, thread and connection pools, snapshot serialization, TLS egress and repeated standings queries. A simultaneous reconnect from cursor zero is especially expensive. The demo produces roughly 43,200 deliveries per day at its target rate, plus scoring states, AI work and about a thousand short scorecards. Full history and aggregated rankings grow over time.
+The supplied API caps total sockets at 240. A detail page can open three sockets, so admission fails well before 100,000 viewers. Caddy and the OS also need enough file descriptors and long-lived connection capacity. Raising limits alone would move pressure to per-client SQL replay, thread and connection pools, snapshot serialization, TLS egress and repeated standings queries. A simultaneous reconnect from cursor zero is especially expensive. The demo produces roughly 43,200 deliveries per day at its target rate, plus scoring states, AI work and about a thousand short scorecards. The fixture archive and delivery history grow continuously.
 
 A larger deployment would need partitioned socket gateways, shared committed-event distribution, bounded queues per subscriber, cursor-based recovery from durable history, precomputed score and ranking snapshots, distributed request budgets and a storage retention plan that preserves replay. The automatic demo already fences writes in PostgreSQL. Manual simulator ownership, immediate wake-ups, Ask quotas and connection counts still require coordination across processes. No 100,000-fan sizing claim follows from the local 50-client sample.
+
+## Render Free deployment
+
+The root Dockerfile builds the Vite bundle in Node and copies dist into /app/public in the Python image. Its Docker context excludes private configuration and databases. This profile replaces the Compose proxy, database container and one-shot migration container with Render's HTTPS edge, a single ASGI process and an independent Neon PostgreSQL database. Compose retains its separate Caddy route and certificate handling.
+
+```mermaid
+flowchart LR
+    Browser -->|HTTPS and WSS| Edge[Render TLS edge]
+    Edge -->|PORT| Web[One Uvicorn process]
+    Web -->|/assets and SPA deep links| Files[Built React files]
+    Web -->|/api and /ws| API[FastAPI and local hubs]
+    API -->|psycopg verified TLS| DB[(Neon)]
+    Demo[Demo and AI worker] --> DB
+    Demo -->|commit then notify| API
+```
+
+backend/app/render.py converts the direct URI to the SQLAlchemy psycopg dialect, requires encryption and pins hostname verification to the installed CA bundle. A single application login needs connect, schema usage and create for migrations. It owns the objects it creates. Separating DDL from the runtime account is a future hardening step. Startup validates production settings before Alembic upgrade head. A failed migration stops startup. One worker runs the lifespan tasks, API, sockets and SPA with no dependency on writable disk.
+
+The HTTPS origin is derived from the assigned hostname. The adapter sets the secure request scheme behind the TLS edge, preserves Host validation, uses the canonical socket origin and serves the index only outside reserved API, asset and socket namespaces. The current adapter uses the immediate peer for limits. Clients behind the same proxy can share a budget. Verify address attribution at the edge before a public performance claim. The local 50-client baseline covers the shared competition query path. Render adds proxy, memory and network constraints. See [Batch 8](docs/batch-8-release-acceptance.md).

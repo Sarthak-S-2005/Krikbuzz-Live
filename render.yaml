@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: krikbuzz-live
+    runtime: docker
+    plan: free
+    region: singapore
+    branch: main
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    autoDeployTrigger: "off"
+    healthCheckPath: /api/ready
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: COMPETITION_DEMO_ENABLED
+        value: "true"
+      - key: AI_PROVIDERS
+        value: local
+      - key: CRICKET_PROVIDER
+        value: disabled
+      - key: CRICKET_SYNC_ENABLED
+        value: "false"

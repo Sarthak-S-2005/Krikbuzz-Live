@@ -1,4 +1,5 @@
 import asyncio
+from copy import copy
 from threading import Event
 from time import monotonic, sleep
 from uuid import UUID, uuid4
@@ -208,6 +209,7 @@ def test_simulator_summaries_and_moderation_review_are_private(synthetic):
     for summary in summaries[:2]:
         line = summary["text"]
         assert "finished on" in line and ("lead" in line or "No runs off the bat" in line)
+        assert all(line.count(marker) == 1 for marker in ("Highlights: 1)", " 2)", " 3)"))
         assert "took" in line or "No bowler was credited" in line
         assert "legal balls" in line or "in innings" in line
 
@@ -237,7 +239,11 @@ def test_grounded_batting_questions_and_recorded_totals(synthetic, monkeypatch):
     async def forbidden(*args, **kwargs):
         pytest.fail("A supported or sensitive question must never require remote routing")
 
-    monkeypatch.setattr(world.client.app.state.intelligence, "select", forbidden)
+    # Only question routing is under test. The live commentary worker owns the original.
+    state = world.client.app.state
+    assistant = copy(state.intelligence)
+    assistant.select = forbidden
+    monkeypatch.setattr(state, "intelligence", assistant)
     for phrase in ("Who has contributed the most with the bat?", "Who has scored the most runs?",
                    "Who is the best-performing batter?", "Who is the leading run scorer?"):
         result = question(world, match_id, phrase, world.fan).json()

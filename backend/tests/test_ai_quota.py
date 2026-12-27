@@ -153,3 +153,37 @@ def test_default_eighty_attempt_window_keeps_interactive_capacity(ledger):
         assert not reserve_attempt(ledger, config, "groq", category)
     with ledger() as session:
         assert session.scalar(select(func.count()).select_from(AIRequestAttempt)) == 80
+
+
+def test_provider_failover_preserves_interactive_slot_and_truthful_sources(ledger):
+    # The configured rate is higher than Groq's observed ten-per-minute ceiling.
+    config = settings("groq,gemini", ai_requests_per_minute=12)
+    with ledger.begin() as session:
+        session.add_all(
+            AIRequestAttempt(provider="groq", category="qa", reserved_at=func.clock_timestamp())
+            for _ in range(9)
+        )
+    # The last slot is for an interactive request. Gemini's independent window is still open.
+    assert not reserve_attempt(ledger, config, "groq", "commentary")
+    calls = []
+
+    def remote(request):
+        calls.append(request.url.host)
+        if request.url.host == "api.groq.com":
+            return httpx.Response(429)
+        return completion()
+
+    async def execute():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(remote)) as client:
+            service = Intelligence(config, client, factory=ledger)
+            assert await service.select("Choose", ["first", "second"], {}) == ("second", "gemini")
+            fresh = Intelligence(settings("groq", ai_requests_per_minute=12), client, factory=ledger)
+            assert await fresh.select("Choose", ["first", "second"], {}) == ("first", "local")
+        assert calls == ["api.groq.com", "generativelanguage.googleapis.com"]
+
+    asyncio.run(execute())
+    with ledger() as session:
+        counts = session.execute(select(
+            AIRequestAttempt.provider, func.count(),
+        ).group_by(AIRequestAttempt.provider)).all()
+        assert dict(counts) == {"groq": 10, "gemini": 1}

@@ -1,3 +1,5 @@
+import asyncio
+from threading import Event
 from datetime import datetime
 from random import Random
 from secrets import token_hex, token_urlsafe
@@ -8,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, select, text
 
+from app.api import competition as feed
 from app.main import create_app
 from app.models.competition import DemoCycle
 from app.models.intelligence import AIRequestAttempt
@@ -16,12 +19,51 @@ from app.models.user import User
 from app.services import competition
 from app.services.ai.providers import Intelligence
 from app.services.ai.worker import AIWorker
+from conftest import TEST_DATABASE, TEST_ROLE
 from test_ai_providers import settings
 from test_ai_matches import wait_for
 from test_matches import World, receive
 
 pytestmark = pytest.mark.postgres
 ORIGIN = {"origin": "http://testserver"}
+
+
+def test_shared_ball_read_survives_disconnect_and_commit(monkeypatch):
+    started, release = Event(), Event()
+    calls = []
+
+    def read(factory, match_id, cursor):
+        calls.append(cursor)
+        if len(calls) == 1:
+            started.set()
+            assert release.wait(5)
+            return []
+        return [cursor + 1]
+
+    monkeypatch.setattr(feed, "read_balls", read)
+
+    async def exercise():
+        hub = feed.BallHub()
+        room = competition.DEMO_ROOM
+        first = asyncio.create_task(hub.page(None, room, "demo", 7))
+        try:
+            assert await asyncio.to_thread(started.wait, 5)
+            second = asyncio.create_task(hub.page(None, room, "demo", 7))
+            await asyncio.sleep(0)
+            first.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await first
+            assert calls == [7]
+            assert await hub.page(None, room, "demo", 3) == [4]
+            hub.notify(room)
+            assert await hub.page(None, room, "demo", 7) == [8]
+        finally:
+            release.set()
+        assert await second == []
+        assert calls == [7, 3, 7]
+        assert not hub.pending
+
+    asyncio.run(exercise())
 
 
 @pytest.fixture
@@ -91,7 +133,7 @@ def test_official_auth_balls_chat_and_ask(world):
 
 
 
-def test_provider_rejects_abuse_and_preserves_local_moderation_during_outage(world, monkeypatch):
+def test_provider_rejects_abuse_and_preserves_local_moderation_during_outage(world):
     path = f"/api/matches/{world.setup()[0]}/chat"
     calls = []
 
@@ -108,7 +150,8 @@ def test_provider_rejects_abuse_and_preserves_local_moderation_during_outage(wor
         assert not session.scalar(select(AIRequestAttempt.id).limit(1))
     service = Intelligence(settings("gemini", ai_external_moderation=True),
                            httpx.AsyncClient(transport=httpx.MockTransport(mocked_response)), factory=world.factory)
-    monkeypatch.setattr(client.app.state, "intelligence", service)
+    original = client.app.state.intelligence
+    client.app.state.intelligence = service
     try:
         assert client.post(path, headers=world.fan, json={"text": "Test classified by the mock."}).status_code == 422
         assert client.post(path, headers=world.fan, json={"text": "Great cricket."}).status_code == 200
@@ -116,6 +159,7 @@ def test_provider_rejects_abuse_and_preserves_local_moderation_during_outage(wor
         assert len(calls) == 2
         assert [item["body"] for item in client.get(path).json()["messages"]] == ["Great cricket."]
     finally:
+        client.app.state.intelligence = original
         client.portal.call(service.client.aclose)
         with world.factory.begin() as session:
             session.execute(delete(AIRequestAttempt).where(
@@ -161,9 +205,12 @@ def test_demo_cycles_replay_and_restart_with_unavailable_ai(db_settings, db_clie
     assert competition.BALL_INTERVAL == 2.0
     monkeypatch.setattr(competition, "BALL_INTERVAL", 0.03)
 
-    async def unavailable(*args, **kwargs):
-        import asyncio
-        await asyncio.sleep(60)
+    restored = Event()
+
+    async def unavailable(self, claim):
+        # The session-scoped worker also claims demo jobs. Release it at teardown.
+        while not restored.is_set() and not self.stopping.is_set():
+            await asyncio.sleep(0.05)
 
     monkeypatch.setattr(AIWorker, "process", unavailable)
     settings = db_settings.model_copy(update={"competition_demo_enabled": True})
@@ -269,34 +316,61 @@ def test_demo_cycles_replay_and_restart_with_unavailable_ai(db_settings, db_clie
     finally:
         with factory.begin() as session:
             assert tuple(session.execute(text("SELECT current_database(), current_user")).one()) == (
-                "krikbuzz_live_test", "krikbuzz_app",
+                TEST_DATABASE, TEST_ROLE,
             )
             session.execute(delete(User).where(User.email == fan_address))
             ids = list(session.scalars(select(DemoCycle.match_id)))
             session.execute(delete(DemoCycle).where(DemoCycle.match_id.in_(ids)))
             session.execute(delete(Match).where(Match.id.in_(ids)))
             session.execute(delete(Team).where(Team.code.in_(competition.DEMO_CODES)))
+        restored.set()
 
 
-def test_existing_two_over_fixture_resumes_at_normal_cadence_without_changing_limits(world, db_settings):
-    fixture, _ = world.setup(overs=2)
-    physical = UUID(fixture)
-    with world.factory.begin() as session:
+@pytest.mark.parametrize("existing", [True, False], ids=["resume-two", "fresh-five"])
+def test_demo_cadence_and_fixture_limits(world, db_settings, existing):
+    with world.factory() as session:
         assert not session.scalar(select(DemoCycle.match_id).limit(1))
-        session.add(DemoCycle(match_id=physical, sequence_offset=0))
+        assert not session.scalar(select(Team.id).where(Team.code.in_(competition.DEMO_CODES)))
+    fixture = None
+    if existing:
+        fixture, _ = world.setup(overs=2)
+        with world.factory.begin() as session:
+            session.add(DemoCycle(match_id=UUID(fixture), sequence_offset=0))
     try:
         settings = db_settings.model_copy(update={"competition_demo_enabled": True})
         with TestClient(create_app(settings)) as client:
             def recorded():
-                response = client.get("/api/matches/demo/balls?since=0").json()["balls"]
-                return response if len(response) >= 4 else None
+                response = client.get("/api/matches/demo/balls?since=0")
+                if response.status_code == 404:
+                    return None
+                assert response.status_code == 200
+                balls = response.json()["balls"]
+                return balls if len(balls) >= 4 else None
+
             balls = wait_for(recorded, timeout=14)
-            assert client.get("/api/matches/demo").json()["current_match_id"] == fixture
-            assert client.get(f"/api/matches/{fixture}/scorecard").json()["overs_limit"] == 2
+            head = client.get("/api/matches/demo").json()
+            current = head["current_match_id"]
+            assert head["id"] == "demo"
+            if existing:
+                assert current == fixture
+            card = client.get(f"/api/matches/{current}/scorecard").json()
+            assert card["overs_limit"] == (2 if existing else 5)
+            assert card["simulated"] and len(card["innings"]) == 1
             times = [datetime.fromisoformat(ball["created_at"]) for ball in balls]
             gaps = [(later - earlier).total_seconds() for earlier, later in zip(times, times[1:])]
             assert min(gaps) >= 2 and max(gaps) <= 3
-            print("Normal two-second scoring interval, observed gaps (s):", [round(gap, 3) for gap in gaps])
+            print("Overs per side:", card["overs_limit"], "delivery gaps (s):", [round(gap, 3) for gap in gaps])
     finally:
         with world.factory.begin() as session:
-            session.execute(delete(DemoCycle).where(DemoCycle.match_id == physical))
+            assert tuple(session.execute(text("SELECT current_database(), current_user")).one()) == (
+                TEST_DATABASE, TEST_ROLE,
+            )
+            physical = session.scalar(select(DemoCycle.match_id).where(DemoCycle.sequence_offset == 0))
+            if physical:
+                session.execute(delete(DemoCycle).where(DemoCycle.match_id == physical))
+                if not existing:
+                    team_ids = session.execute(select(Match.home_team_id, Match.away_team_id).where(
+                        Match.id == physical,
+                    )).one()
+                    session.execute(delete(Match).where(Match.id == physical))
+                    session.execute(delete(Team).where(Team.id.in_(tuple(team_ids))))

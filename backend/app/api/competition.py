@@ -20,7 +20,7 @@ from app.models.cricket import MatchEvent
 from app.schemas.cricket import MAX_SEQUENCE, EventView, SimulatorInput, SimulatorView, StartInput
 from app.services import matches, overs
 from app.services.competition import BALL_INTERVAL, DEMO, DEMO_ROOM, ensure_manual, resolve_match
-from app.services.live import HEARTBEAT_INTERVAL, POLL_INTERVAL, send
+from app.services.live import HEARTBEAT_INTERVAL, POLL_INTERVAL, MatchHub, send
 from app.services.scoring import CricketError
 
 router = APIRouter(tags=["competition"])
@@ -63,6 +63,34 @@ def read_balls(factory, match_id: str, since: int, through: int = MAX_SEQUENCE) 
                  innings=event.innings_number, over=event.over_number, ball=event.ball_number)
             for event, sequence in rows
         ]
+
+
+class BallHub(MatchHub):
+    """Share only concurrent competition reads with identical room and cursor."""
+
+    def __init__(self):
+        super().__init__()
+        self.pending: dict[UUID, dict[int, asyncio.Task[list[Ball]]]] = {}
+
+    def notify(self, match_id: UUID) -> None:
+        # A pre-commit query may still be running. New readers need a fresh page.
+        self.pending.pop(match_id, None)
+        super().notify(match_id)
+
+    async def page(self, factory, room: UUID, match_id: str, cursor: int) -> list[Ball]:
+        reads = self.pending.setdefault(room, {})
+        if cursor not in reads:
+            async def fetch():
+                try:
+                    return await run_in_threadpool(read_balls, factory, match_id, cursor)
+                finally:
+                    del reads[cursor]
+                    if not reads and self.pending.get(room) is reads:
+                        del self.pending[room]
+
+            reads[cursor] = asyncio.create_task(fetch())
+        # A disconnect cancels this subscriber only.
+        return await asyncio.shield(reads[cursor])
 
 
 def head(session: Session, match_id: str) -> tuple[UUID, int]:
@@ -160,10 +188,11 @@ async def stream(socket: WebSocket, match_id: str, cursor: int | None):
     loop = asyncio.get_running_loop()
     last_frame = loop.time()
     room = DEMO_ROOM if match_id == DEMO else physical
-    with socket.app.state.match_hub.subscribe(room) as wake:
+    hub = socket.app.state.match_hub
+    with hub.subscribe(room) as wake:
         while True:
             wake.clear()
-            page = await run_in_threadpool(read_balls, factory, match_id, cursor)
+            page = await hub.page(factory, room, match_id, cursor)
             for ball in page:
                 await send(socket, ball.model_dump(mode="json"))
                 cursor = ball.seq
